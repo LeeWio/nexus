@@ -29,6 +29,7 @@ public final class CacheConstants {
 	public static final String PROJECTS = "projects";
 	public static final String SEO = "seo";
 	public static final String MARKET_INDICES = "marketIndices";
+	public static final String MARKET_INDICES_LAST = "marketIndicesLast";
 	public static final String GITHUB_STATS = "github_stats";
 
 	// --- Key Patterns & Prefixes ---

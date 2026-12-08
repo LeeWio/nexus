@@ -27,6 +27,8 @@ public class MarketDataScheduledTask {
 			int refreshedCount = marketDataService.refreshIndices(CacheConstants.MARKET_1D);
 			if (refreshedCount > 0) {
 				log.info("Successfully pre-warmed 1D market data for {} indices", refreshedCount);
+			} else {
+				log.warn("Market pre-warm kept the previous cache because no fresh indices were returned");
 			}
 		} catch (Exception e) {
 			log.error("Failed to pre-warm 1D market data", e);
