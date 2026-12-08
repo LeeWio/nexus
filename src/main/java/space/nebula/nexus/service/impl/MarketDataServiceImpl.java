@@ -6,10 +6,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import space.nebula.nexus.common.ApiResponse;
 import space.nebula.nexus.common.constant.CacheConstants;
 import space.nebula.nexus.config.MarketProperties;
@@ -17,6 +17,8 @@ import space.nebula.nexus.payload.response.MarketIndexResponse;
 import space.nebula.nexus.payload.response.StockSearchResponse;
 import space.nebula.nexus.payload.response.StockTrendResponse;
 import space.nebula.nexus.service.IMarketDataService;
+import space.nebula.nexus.service.market.MarketQuoteGateway;
+import space.nebula.nexus.service.market.TencentQuoteParser;
 import space.nebula.nexus.utils.RedisUtil;
 
 import java.math.BigDecimal;
@@ -39,33 +41,41 @@ import java.util.stream.Collectors;
 
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class MarketDataServiceImpl implements IMarketDataService {
 
+	private static final long LAST_KNOWN_TTL_HOURS = 6;
+
 	private final RestClient restClient;
-	private final ObjectMapper objectMapper = new ObjectMapper();
+	private final ObjectMapper objectMapper;
 	private final RedisUtil redisUtil;
 	private final MarketProperties marketProperties;
 	private final Executor outboundExecutor;
+	private final MarketQuoteGateway marketQuoteGateway;
+
+	public MarketDataServiceImpl(RestClient restClient, ObjectMapper objectMapper, RedisUtil redisUtil,
+			MarketProperties marketProperties, Executor outboundExecutor, MarketQuoteGateway marketQuoteGateway) {
+		this.restClient = restClient;
+		this.objectMapper = objectMapper;
+		this.redisUtil = redisUtil;
+		this.marketProperties = marketProperties;
+		this.outboundExecutor = outboundExecutor;
+		this.marketQuoteGateway = marketQuoteGateway;
+	}
 
 	@Override
 	@CircuitBreaker(name = "marketService", fallbackMethod = "fallbackIndices")
 	@Retry(name = "marketService")
 	public ApiResponse<List<MarketIndexResponse>> getIndices(String period) {
 		String normalizedPeriod = normalizePeriod(period);
-
-		String cacheKey = CacheConstants.buildFullKey(CacheConstants.MARKET_INDICES, normalizedPeriod);
-		Optional<List> cachedData = redisUtil.get(cacheKey, List.class);
+		Optional<List> cachedData = readCachedIndices(CacheConstants.MARKET_INDICES, normalizedPeriod);
 		if (cachedData.isPresent()) {
 			return ApiResponse.success((List<MarketIndexResponse>) cachedData.get());
 		}
 
 		List<MarketIndexResponse> responses = fetchIndicesFromApi(normalizedPeriod);
-
 		if (!responses.isEmpty()) {
 			cacheIndices(normalizedPeriod, responses);
 		}
-
 		return ApiResponse.success(responses);
 	}
 
@@ -74,30 +84,15 @@ public class MarketDataServiceImpl implements IMarketDataService {
 			return new ArrayList<>();
 		}
 
-		String hqKeys = marketProperties.getIndices().stream().map(MarketProperties.IndexConfig::getHqKey)
-				.collect(Collectors.joining(","));
-
-		String hqUrl = marketProperties.getUrls().getHq() + hqKeys;
-
-		byte[] responseBytes = restClient.get().uri(hqUrl).header("Referer", "http://finance.sina.com.cn").header(
-				"User-Agent",
-				"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-				.retrieve().body(byte[].class);
-
-		if (responseBytes == null) {
+		String body = marketQuoteGateway.fetchQuotes(marketProperties.getIndices());
+		if (StrUtil.isBlank(body)) {
 			return new ArrayList<>();
 		}
 
-		String body = new String(responseBytes, Charset.forName("GBK"));
-
-		List<CompletableFuture<MarketIndexResponse>> futures = marketProperties.getIndices().stream()
-				.map(config -> CompletableFuture.supplyAsync(() -> {
-					if (config.getType() == MarketProperties.MarketType.US) {
-						return parseUsIndex(body, config, normalizedPeriod);
-					} else {
-						return parseCnIndex(body, config, normalizedPeriod);
-					}
-				}, outboundExecutor)).collect(Collectors.toList());
+		List<CompletableFuture<MarketIndexResponse>> futures = marketProperties
+				.getIndices().stream().map(config -> CompletableFuture
+						.supplyAsync(() -> parseIndex(body, config, normalizedPeriod), outboundExecutor))
+				.collect(Collectors.toList());
 
 		CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
 
@@ -106,8 +101,11 @@ public class MarketDataServiceImpl implements IMarketDataService {
 
 	@Override
 	public ApiResponse<MarketIndexResponse> getIndex(String symbol, String period) {
-		ApiResponse<List<MarketIndexResponse>> allIndicesResponse = getIndices(period);
-		if (allIndicesResponse.code() == 200 && allIndicesResponse.data() != null) {
+		ApiResponse<List<MarketIndexResponse>> allIndicesResponse = loadIndicesForLookup(period);
+		if (allIndicesResponse.code() != 200) {
+			return ApiResponse.error(allIndicesResponse.code(), allIndicesResponse.message());
+		}
+		if (allIndicesResponse.data() != null) {
 			for (MarketIndexResponse index : allIndicesResponse.data()) {
 				if (index.getSymbol().equalsIgnoreCase(symbol)) {
 					return ApiResponse.success(index);
@@ -115,6 +113,32 @@ public class MarketDataServiceImpl implements IMarketDataService {
 			}
 		}
 		return ApiResponse.error(404, "Market index not found for symbol: " + symbol);
+	}
+
+	/**
+	 * Reads the fresh cache, then the last known cache, before calling the public
+	 * list method. The public method carries the circuit breaker, so this lookup
+	 * must not invoke it through the same instance.
+	 */
+	private ApiResponse<List<MarketIndexResponse>> loadIndicesForLookup(String period) {
+		String normalizedPeriod = normalizePeriod(period);
+		Optional<List> cachedData = readCachedIndices(CacheConstants.MARKET_INDICES, normalizedPeriod);
+		if (cachedData.isEmpty()) {
+			cachedData = readCachedIndices(CacheConstants.MARKET_INDICES_LAST, normalizedPeriod);
+		}
+		if (cachedData.isPresent()) {
+			return ApiResponse.success((List<MarketIndexResponse>) cachedData.get());
+		}
+		try {
+			List<MarketIndexResponse> responses = fetchIndicesFromApi(normalizedPeriod);
+			if (!responses.isEmpty()) {
+				cacheIndices(normalizedPeriod, responses);
+			}
+			return ApiResponse.success(responses);
+		} catch (RestClientException exception) {
+			log.warn("Market index lookup failed for period {}: {}", normalizedPeriod, exception.getMessage());
+			return unavailableIndices();
+		}
 	}
 
 	@Override
@@ -143,7 +167,7 @@ public class MarketDataServiceImpl implements IMarketDataService {
 	 */
 	public int fallbackRefreshIndices(String period, Exception exception) {
 		log.error("Market cache refresh fallback triggered for period {}: {}", period, exception.getMessage());
-		return 0;
+		return readCachedIndices(CacheConstants.MARKET_INDICES_LAST, normalizePeriod(period)).map(List::size).orElse(0);
 	}
 
 	private String normalizePeriod(String period) {
@@ -165,87 +189,56 @@ public class MarketDataServiceImpl implements IMarketDataService {
 	}
 
 	private void cacheIndices(String period, List<MarketIndexResponse> responses) {
-		String cacheKey = CacheConstants.buildFullKey(CacheConstants.MARKET_INDICES, period);
-		redisUtil.set(cacheKey, responses, cacheTtl(period), cacheTtlUnit(period));
+		redisUtil.set(cacheKey(CacheConstants.MARKET_INDICES, period), responses, cacheTtl(period),
+				cacheTtlUnit(period));
+		redisUtil.set(cacheKey(CacheConstants.MARKET_INDICES_LAST, period), responses, LAST_KNOWN_TTL_HOURS,
+				TimeUnit.HOURS);
 	}
 
-	public ApiResponse<List<MarketIndexResponse>> fallbackIndices(String period, Exception e) {
-		log.error("Market indices fallback triggered due to: {}", e.getMessage());
-		return ApiResponse.success(new ArrayList<>());
+	public ApiResponse<List<MarketIndexResponse>> fallbackIndices(String period, Exception exception) {
+		log.error("Market indices fallback triggered due to: {}", exception.getMessage());
+		return readCachedIndices(CacheConstants.MARKET_INDICES_LAST, normalizePeriod(period))
+				.map(cached -> ApiResponse.success((List<MarketIndexResponse>) cached))
+				.orElseGet(MarketDataServiceImpl::unavailableIndices);
 	}
 
-	private MarketIndexResponse parseUsIndex(String body, MarketProperties.IndexConfig config, String period) {
-		Pattern pattern = Pattern.compile("var hq_str_" + config.getHqKey() + "=\"([^\"]+)\";");
-		Matcher matcher = pattern.matcher(body);
-		if (matcher.find()) {
-			String[] parts = matcher.group(1).split(",");
-			if (parts.length > 2) {
-				try {
-					BigDecimal current = new BigDecimal(parts[1]);
-					List<BigDecimal> sparkline = fetchUsSparkline(config.getSymbol(), period);
+	private static ApiResponse<List<MarketIndexResponse>> unavailableIndices() {
+		return ApiResponse.error(503, "Market data is temporarily unavailable");
+	}
 
-					BigDecimal changePct;
-					if ("1D".equalsIgnoreCase(period)) {
-						changePct = new BigDecimal(parts[2]);
-					} else if (CollUtil.isNotEmpty(sparkline)) {
-						BigDecimal startPrice = sparkline.get(0);
-						if (startPrice.compareTo(BigDecimal.ZERO) != 0) {
-							changePct = current.subtract(startPrice).divide(startPrice, 4, RoundingMode.HALF_UP)
-									.multiply(new BigDecimal("100"));
-						} else {
-							changePct = BigDecimal.ZERO;
-						}
-					} else {
-						changePct = BigDecimal.ZERO;
-					}
+	private Optional<List> readCachedIndices(String domain, String period) {
+		return redisUtil.get(cacheKey(domain, period), List.class);
+	}
 
-					return MarketIndexResponse.builder().name(config.getName()).symbol(config.getSymbol())
-							.current(current.setScale(2, RoundingMode.HALF_UP))
-							.changePct(changePct.setScale(2, RoundingMode.HALF_UP)).sparkline(sparkline)
-							.isOpen(isUsMarketOpen()).build();
-				} catch (Exception e) {
-					log.warn("Failed to parse US index numbers for {}", config.getName());
-				}
-			}
+	private String cacheKey(String domain, String period) {
+		return CacheConstants.buildFullKey(domain, period);
+	}
+
+	private MarketIndexResponse parseIndex(String body, MarketProperties.IndexConfig config, String period) {
+		Optional<TencentQuoteParser.Quote> quote = TencentQuoteParser.parse(body, config);
+		if (quote.isEmpty()) {
+			log.warn("Failed to parse index quote for {}", config.getName());
+			return null;
 		}
-		return null;
+
+		List<BigDecimal> sparkline = config.getType() == MarketProperties.MarketType.US
+				? fetchUsSparkline(config.getSymbol(), period)
+				: fetchCnSparkline(config.getSymbol(), period);
+		BigDecimal changePct = "1D".equalsIgnoreCase(period)
+				? quote.get().changePct()
+				: changePctFromSparkline(quote.get().current(), sparkline, quote.get().changePct());
+		boolean open = config.getType() == MarketProperties.MarketType.US ? isUsMarketOpen() : isCnMarketOpen();
+		return MarketIndexResponse.builder().name(config.getName()).symbol(config.getSymbol())
+				.current(quote.get().current()).changePct(changePct).sparkline(sparkline).isOpen(open).build();
 	}
 
-	private MarketIndexResponse parseCnIndex(String body, MarketProperties.IndexConfig config, String period) {
-		Pattern pattern = Pattern.compile("var hq_str_" + config.getHqKey() + "=\"([^\"]+)\";");
-		Matcher matcher = pattern.matcher(body);
-		if (matcher.find()) {
-			String[] parts = matcher.group(1).split(",");
-			if (parts.length > 3) {
-				try {
-					BigDecimal current = new BigDecimal(parts[1]);
-					List<BigDecimal> sparkline = fetchCnSparkline(config.getSymbol(), period);
-
-					BigDecimal changePct;
-					if ("1D".equalsIgnoreCase(period)) {
-						changePct = new BigDecimal(parts[3]);
-					} else if (CollUtil.isNotEmpty(sparkline)) {
-						BigDecimal startPrice = sparkline.get(0);
-						if (startPrice.compareTo(BigDecimal.ZERO) != 0) {
-							changePct = current.subtract(startPrice).divide(startPrice, 4, RoundingMode.HALF_UP)
-									.multiply(new BigDecimal("100"));
-						} else {
-							changePct = BigDecimal.ZERO;
-						}
-					} else {
-						changePct = BigDecimal.ZERO;
-					}
-
-					return MarketIndexResponse.builder().name(config.getName()).symbol(config.getSymbol())
-							.current(current.setScale(2, RoundingMode.HALF_UP))
-							.changePct(changePct.setScale(2, RoundingMode.HALF_UP)).sparkline(sparkline)
-							.isOpen(isCnMarketOpen()).build();
-				} catch (Exception e) {
-					log.warn("Failed to parse CN index numbers for {}", config.getName());
-				}
-			}
+	private BigDecimal changePctFromSparkline(BigDecimal current, List<BigDecimal> sparkline,
+			BigDecimal dailyChangePct) {
+		if (CollUtil.isEmpty(sparkline) || sparkline.get(0).compareTo(BigDecimal.ZERO) == 0) {
+			return dailyChangePct;
 		}
-		return null;
+		return current.subtract(sparkline.get(0)).divide(sparkline.get(0), 4, RoundingMode.HALF_UP)
+				.multiply(new BigDecimal("100")).setScale(2, RoundingMode.HALF_UP);
 	}
 
 	private List<BigDecimal> fetchCnSparkline(String symbol, String period) {

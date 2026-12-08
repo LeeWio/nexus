@@ -3,7 +3,6 @@ package space.nebula.nexus.service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.client.RestClient;
@@ -14,6 +13,7 @@ import space.nebula.nexus.payload.response.MarketIndexResponse;
 import space.nebula.nexus.payload.response.StockSearchResponse;
 import space.nebula.nexus.payload.response.StockTrendResponse;
 import space.nebula.nexus.service.impl.MarketDataServiceImpl;
+import space.nebula.nexus.service.market.MarketQuoteGateway;
 import space.nebula.nexus.utils.RedisUtil;
 
 import java.math.BigDecimal;
@@ -45,33 +45,35 @@ class MarketDataServiceTest {
 	@Mock
 	private Executor asyncExecutor;
 
-	@InjectMocks
+	@Mock
+	private MarketQuoteGateway marketQuoteGateway;
+
 	private MarketDataServiceImpl marketDataService;
 
-	private byte[] mockHqResponse;
+	private String mockQuoteResponse;
 
 	@BeforeEach
 	void setUp() throws Exception {
-		String hqData = "var hq_str_gb_ixic=\"纳斯达克,15000.50,1.20,2026-05-18 22:01:04,-6.5749,26289.4902,26309.1049,26134.1761,26707.1406,18599.6875,2469627073,7997042033,0,0.00,--,0.00,0.00,0.00,0.00,0,0,0.0000,0.00,0.00,,May 18 10:01AM EDT,26225.1445,0,1,2026,0.0000,0.0000,0.0000,0.0000,0.0000,0.0000\";\n"
-				+ "var hq_str_gb_inx=\"标普500指数,5000.75,0.80,2026-05-18 22:00:46,11.2600,7418.3901,7434.0601,7394.1099,7517.1201,5767.4102,429201675,3305076297,0,0.00,--,0.00,0.00,0.00,0.00,0,0,0.0000,0.00,0.0000,,May 18 10:00AM EDT,7408.5000,0,1,2026\";\n"
-				+ "var hq_str_s_sh000001=\"上证指数,3050.00,10.00,3.39,627233137,1315084195447\";\n"
-				+ "var hq_str_s_sz399001=\"深证成指,10100.00,20.00,2.50,73830560388,1578895897760.353\";";
-		mockHqResponse = hqData.getBytes("GBK");
+		mockQuoteResponse = tencentRow("us.IXIC", "15000.50", "1.20") + "\n"
+				+ tencentRow("s_sh000001", "3050.00", "3.39");
 
 		MarketProperties.IndexConfig ixic = new MarketProperties.IndexConfig();
 		ixic.setName("NASDAQ");
 		ixic.setSymbol(".ixic");
 		ixic.setHqKey("gb_ixic");
+		ixic.setQuoteKey("us.IXIC");
 		ixic.setType(MarketProperties.MarketType.US);
 
 		MarketProperties.IndexConfig sh = new MarketProperties.IndexConfig();
 		sh.setName("SSE Composite");
 		sh.setSymbol("sh000001");
 		sh.setHqKey("s_sh000001");
+		sh.setQuoteKey("s_sh000001");
 		sh.setType(MarketProperties.MarketType.CN);
 
 		MarketProperties.ApiUrls urls = new MarketProperties.ApiUrls();
 		urls.setHq("http://hq.sinajs.cn/list=");
+		urls.setQuote("https://qt.gtimg.cn/q=");
 		urls.setKlineCn(
 				"https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketData.getKLineData?symbol=%s&scale=%s&ma=no&datalen=%d");
 		urls.setKlineUs(
@@ -81,6 +83,8 @@ class MarketDataServiceTest {
 
 		lenient().when(marketProperties.getIndices()).thenReturn(List.of(ixic, sh));
 		lenient().when(marketProperties.getUrls()).thenReturn(urls);
+		marketDataService = new MarketDataServiceImpl(restClient, new com.fasterxml.jackson.databind.ObjectMapper(),
+				redisUtil, marketProperties, asyncExecutor, marketQuoteGateway);
 
 		// Mock the async executor to run synchronously for tests
 		lenient().doAnswer(invocation -> {
@@ -92,16 +96,8 @@ class MarketDataServiceTest {
 	@Test
 	void getIndices_Success() {
 		when(redisUtil.get(anyString(), eq(List.class))).thenReturn(java.util.Optional.empty());
-
-		// Mock RestClient fluent API
-		when(restClient.get()).thenReturn(requestHeadersUriSpec);
-		when(requestHeadersUriSpec.uri(anyString())).thenReturn(requestHeadersSpec);
-		when(requestHeadersSpec.header(anyString(), anyString())).thenReturn(requestHeadersSpec);
-		when(requestHeadersSpec.retrieve()).thenReturn(responseSpec);
-
-		// Mock two calls: one for HQ data, others for K-line
-		when(responseSpec.body(byte[].class)).thenReturn(mockHqResponse);
-		when(responseSpec.body(String.class)).thenReturn("[]");
+		when(marketQuoteGateway.fetchQuotes(anyList())).thenReturn(mockQuoteResponse);
+		mockKlineResponse("[]");
 
 		ApiResponse<List<MarketIndexResponse>> apiResponse = marketDataService.getIndices("1D");
 
@@ -125,18 +121,78 @@ class MarketDataServiceTest {
 
 	@Test
 	void refreshIndicesReplacesCacheWithFreshData() {
-		when(restClient.get()).thenReturn(requestHeadersUriSpec);
-		when(requestHeadersUriSpec.uri(anyString())).thenReturn(requestHeadersSpec);
-		when(requestHeadersSpec.header(anyString(), anyString())).thenReturn(requestHeadersSpec);
-		when(requestHeadersSpec.retrieve()).thenReturn(responseSpec);
-		when(responseSpec.body(byte[].class)).thenReturn(mockHqResponse);
-		when(responseSpec.body(String.class)).thenReturn("[]");
+		when(marketQuoteGateway.fetchQuotes(anyList())).thenReturn(mockQuoteResponse);
+		mockKlineResponse("[]");
 
 		int refreshedCount = marketDataService.refreshIndices("1D");
 
 		assertEquals(2, refreshedCount);
 		verify(redisUtil).set(eq(CacheConstants.buildFullKey(CacheConstants.MARKET_INDICES, CacheConstants.MARKET_1D)),
 				anyList(), eq(1L), eq(java.util.concurrent.TimeUnit.MINUTES));
+		verify(redisUtil).set(
+				eq(CacheConstants.buildFullKey(CacheConstants.MARKET_INDICES_LAST, CacheConstants.MARKET_1D)),
+				anyList(), eq(6L), eq(java.util.concurrent.TimeUnit.HOURS));
+	}
+
+	@Test
+	void getIndexReturnsLastKnownCacheWhenFreshCacheMisses() {
+		MarketIndexResponse cached = MarketIndexResponse.builder().name("NASDAQ").symbol(".ixic")
+				.current(new BigDecimal("15000.50")).changePct(new BigDecimal("1.20")).sparkline(List.of())
+				.isOpen(false).build();
+		when(redisUtil.get(eq(CacheConstants.buildFullKey(CacheConstants.MARKET_INDICES, CacheConstants.MARKET_1D)),
+				eq(List.class))).thenReturn(java.util.Optional.empty());
+		when(redisUtil.get(
+				eq(CacheConstants.buildFullKey(CacheConstants.MARKET_INDICES_LAST, CacheConstants.MARKET_1D)),
+				eq(List.class))).thenReturn(java.util.Optional.of(List.of(cached)));
+
+		ApiResponse<MarketIndexResponse> response = marketDataService.getIndex(".ixic", "1D");
+
+		assertEquals(200, response.code());
+		assertEquals(new BigDecimal("15000.50"), response.data().getCurrent());
+		verify(marketQuoteGateway, never()).fetchQuotes(anyList());
+	}
+
+	@Test
+	void fallbackIndicesReturnsLastKnownCache() {
+		MarketIndexResponse cached = MarketIndexResponse.builder().name("SSE Composite").symbol("sh000001")
+				.current(new BigDecimal("3050.00")).changePct(new BigDecimal("3.39")).sparkline(List.of()).isOpen(true)
+				.build();
+		when(redisUtil.get(
+				eq(CacheConstants.buildFullKey(CacheConstants.MARKET_INDICES_LAST, CacheConstants.MARKET_1D)),
+				eq(List.class))).thenReturn(java.util.Optional.of(List.of(cached)));
+
+		ApiResponse<List<MarketIndexResponse>> response = marketDataService.fallbackIndices("1D",
+				new org.springframework.web.client.HttpClientErrorException(
+						org.springframework.http.HttpStatus.FORBIDDEN));
+
+		assertEquals(200, response.code());
+		assertEquals(1, response.data().size());
+		assertEquals("sh000001", response.data().get(0).getSymbol());
+	}
+
+	@Test
+	void getIndexReturnsUnavailableWhenQuoteProviderRejectsColdCache() {
+		when(redisUtil.get(anyString(), eq(List.class))).thenReturn(java.util.Optional.empty());
+		when(marketQuoteGateway.fetchQuotes(anyList()))
+				.thenThrow(new org.springframework.web.client.HttpClientErrorException(
+						org.springframework.http.HttpStatus.FORBIDDEN));
+
+		ApiResponse<MarketIndexResponse> response = marketDataService.getIndex(".ixic", "1D");
+
+		assertEquals(503, response.code());
+		assertNull(response.data());
+	}
+
+	@Test
+	void fallbackIndicesReturnsUnavailableWithoutCache() {
+		when(redisUtil.get(anyString(), eq(List.class))).thenReturn(java.util.Optional.empty());
+
+		ApiResponse<List<MarketIndexResponse>> response = marketDataService.fallbackIndices("1D",
+				new org.springframework.web.client.HttpClientErrorException(
+						org.springframework.http.HttpStatus.FORBIDDEN));
+
+		assertEquals(503, response.code());
+		assertNull(response.data());
 	}
 
 	@Test
@@ -241,5 +297,24 @@ class MarketDataServiceTest {
 		assertEquals(2, trend.getTrendPoints().size());
 		assertEquals("2026-08-20", trend.getTrendPoints().get(0).getDate());
 		assertEquals(new BigDecimal("176.00"), trend.getTrendPoints().get(0).getPrice());
+	}
+
+	private void mockKlineResponse(String body) {
+		when(restClient.get()).thenReturn(requestHeadersUriSpec);
+		when(requestHeadersUriSpec.uri(anyString())).thenReturn(requestHeadersSpec);
+		when(requestHeadersSpec.header(anyString(), anyString())).thenReturn(requestHeadersSpec);
+		when(requestHeadersSpec.retrieve()).thenReturn(responseSpec);
+		when(responseSpec.body(String.class)).thenReturn(body);
+	}
+
+	private static String tencentRow(String quoteKey, String current, String changePct) {
+		if (quoteKey.startsWith("us.")) {
+			String[] fields = new String[33];
+			java.util.Arrays.fill(fields, "0");
+			fields[3] = current;
+			fields[32] = changePct;
+			return "v_" + quoteKey + "=\"" + String.join("~", fields) + "\";";
+		}
+		return "v_" + quoteKey + "=\"1~name~000001~" + current + "~0~" + changePct + "\";";
 	}
 }

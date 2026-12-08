@@ -19,15 +19,29 @@ public class MarketProperties {
 		private String name;
 		private String symbol;
 		private String hqKey;
+		/**
+		 * Provider-specific quote key. Falls back to {@link #hqKey} when the quote
+		 * provider uses the same identifier.
+		 */
+		private String quoteKey;
 		private MarketType type; // US or CN
+
+		public String resolvedQuoteKey() {
+			return quoteKey == null || quoteKey.isBlank() ? hqKey : quoteKey;
+		}
 	}
 
 	@Data
 	public static class ApiUrls {
 		private String hq;
+		private String quote;
 		private String klineCn;
 		private String klineUs;
 		private String klineUsDaily;
+
+		public String resolvedQuoteUrl() {
+			return quote == null || quote.isBlank() ? hq : quote;
+		}
 	}
 
 	public enum MarketType {
