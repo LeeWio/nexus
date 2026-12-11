@@ -1,5 +1,8 @@
 package space.nebula.nexus.entity;
 
+import org.hibernate.type.SqlTypes;
+import org.hibernate.annotations.JdbcTypeCode;
+import space.nebula.nexus.payload.EntryContext;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -48,6 +51,10 @@ public class Post extends BaseEntity {
 
 	@Column(name = "shader_preset", length = 64)
 	private String shaderPreset;
+
+	@JdbcTypeCode(SqlTypes.JSON)
+	@Column(name = "entry_context", columnDefinition = "json")
+	private EntryContext entryContext;
 
 	@Column(length = 500)
 	private String summary;

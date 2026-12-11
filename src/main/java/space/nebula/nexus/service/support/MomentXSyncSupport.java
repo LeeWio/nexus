@@ -39,6 +39,7 @@ public class MomentXSyncSupport {
 	private static MomentResponse copyWithSync(MomentResponse response, MomentXSyncResponse sync) {
 		return new MomentResponse(response.id(), response.content(), response.stockSymbol(), response.likesCount(),
 				response.commentsCount(), response.visibility(), response.authorName(), response.authorAvatar(),
-				response.images(), response.topics(), response.createdAt(), response.updatedAt(), sync);
+				response.images(), response.topics(), response.createdAt(), response.updatedAt(), sync,
+				response.entryContext());
 	}
 }

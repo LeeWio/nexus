@@ -1,5 +1,6 @@
 package space.nebula.nexus.service;
 
+import space.nebula.nexus.payload.EntryContext;
 import org.springframework.data.domain.Pageable;
 import space.nebula.nexus.common.ApiResponse;
 import space.nebula.nexus.enums.PostStatus;
@@ -18,6 +19,8 @@ public interface IPostService {
 	ApiResponse<PostResponse> createPost(PostRequest request);
 
 	ApiResponse<PostResponse> createPost(PostRequest request, String editorDraftRevision);
+
+	ApiResponse<PostResponse> updateEntryContext(Long id, EntryContext context, Integer expectedRevisionNumber);
 
 	ApiResponse<PostResponse> updatePost(Long id, PostRequest request);
 

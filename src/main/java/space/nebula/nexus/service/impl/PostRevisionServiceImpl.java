@@ -204,7 +204,7 @@ public class PostRevisionServiceImpl implements IPostRevisionService {
 				post.getSummary(), post.getContent(), post.getContentType(), post.getStatus(), post.getIsFeatured(),
 				post.getCategory() == null ? null : post.getCategory().getId(), tagIds,
 				post.getSeries() == null ? null : post.getSeries().getId(), post.getSeriesOrder(),
-				post.getParent() == null ? null : post.getParent().getId());
+				post.getParent() == null ? null : post.getParent().getId(), post.getEntryContext());
 	}
 
 	private PostRevisionSnapshot snapshotFor(PostRevision revision) {
@@ -236,6 +236,7 @@ public class PostRevisionServiceImpl implements IPostRevisionService {
 		post.setSlug(snapshotSlug);
 		post.setCoverImage(snapshot.coverImage());
 		post.setShaderPreset(snapshot.shaderPreset());
+		post.setEntryContext(snapshot.entryContext());
 		post.setIsFeatured(Boolean.TRUE.equals(snapshot.featured()));
 		restoreCategory(post, snapshot.categoryId());
 		restoreTags(post, snapshot.tagIds());

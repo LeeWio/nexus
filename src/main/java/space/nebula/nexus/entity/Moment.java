@@ -1,5 +1,8 @@
 package space.nebula.nexus.entity;
 
+import org.hibernate.type.SqlTypes;
+import org.hibernate.annotations.JdbcTypeCode;
+import space.nebula.nexus.payload.EntryContext;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -34,6 +37,10 @@ public class Moment extends BaseEntity {
 
 	@Column(name = "stock_symbol", length = 20)
 	private String stockSymbol;
+
+	@JdbcTypeCode(SqlTypes.JSON)
+	@Column(name = "entry_context", columnDefinition = "json")
+	private EntryContext entryContext;
 
 	@Column(name = "likes_count")
 	private Long likesCount = 0L;
