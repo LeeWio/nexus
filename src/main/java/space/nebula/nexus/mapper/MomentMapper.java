@@ -57,7 +57,7 @@ public interface MomentMapper {
 
 		return new MomentResponse(moment.getId(), moment.getContent(), moment.getStockSymbol(), moment.getLikesCount(),
 				0L, moment.getVisibility(), authorName, authorAvatar, images, topics, moment.getCreatedAt(),
-				moment.getUpdatedAt(), null);
+				moment.getUpdatedAt(), null, moment.getEntryContext());
 	}
 
 	default MomentImageResponse toImageResponse(MomentMedia media) {

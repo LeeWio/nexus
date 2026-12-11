@@ -1,5 +1,6 @@
 package space.nebula.nexus.service.impl;
 
+import space.nebula.nexus.payload.EntryContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -255,6 +256,24 @@ public class PostServiceImpl implements IPostService {
 				new PostChangedEvent(this, existingPost, PostChangeType.UPDATED, previousSlug, previousStatus));
 
 		return ApiResponse.success("Post updated successfully", postMapper.toResponse(existingPost));
+	}
+
+	@Override
+	@Transactional
+	@LogOperation("Update Blog Post Entry Context")
+	@org.springframework.cache.annotation.CacheEvict(value = {CacheConstants.BLOG_POSTS,
+			CacheConstants.SEO}, allEntries = true)
+	public ApiResponse<PostResponse> updateEntryContext(Long id, EntryContext context, Integer expectedRevisionNumber) {
+		Post post = findPostForUpdateOrThrow(id);
+		postRevisionService.assertExpectedRevision(id, expectedRevisionNumber);
+		Assert.isTrue(post.getStatus() == PostStatus.PUBLISHED, () -> new BusinessException(BusinessCode.BAD_REQUEST,
+				"Only published posts support entry context updates"));
+		post.setEntryContext(context);
+		postRepository.save(post);
+		postRevisionService.saveRevision(post, PostRevisionKind.UPDATED, "Post entry context updated");
+		eventPublisher.publishEvent(
+				new PostChangedEvent(this, post, PostChangeType.UPDATED, post.getSlug(), post.getStatus()));
+		return ApiResponse.success("Post entry context updated", postMapper.toResponse(post));
 	}
 
 	@Override

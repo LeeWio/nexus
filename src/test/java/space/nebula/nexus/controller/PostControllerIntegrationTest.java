@@ -112,6 +112,38 @@ public class PostControllerIntegrationTest {
 
 	@Test
 	@WithMockUser(username = "admin", roles = {"ADMIN"})
+	void publishedEntryContextHasAnIndependentSaveAndCanBeCleared() throws Exception {
+		PostRequest request = new PostRequest("Published entry context", "published-entry-context", null, null,
+				"Summary", "Original content", null, PostStatus.PUBLISHED, false, categoryId, null, null, null, null);
+		var created = objectMapper.readTree(mockMvc
+				.perform(post("/api/v1/admin/posts").contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("data");
+		String endpoint = "/api/v1/admin/posts/" + created.get("id").asLong() + "/entry-context";
+		String publicEndpoint = "/api/v1/public/blog/posts/published-entry-context";
+
+		mockMvc.perform(patch(endpoint).contentType(MediaType.APPLICATION_JSON).content("""
+				{"mood":"CALM","place":{"precision":"CITY","label":"上海市","adcode":"310104"},
+				 "weather":{"source":"MANUAL","condition":"微雨","temperatureC":13}}
+				""")).andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PUBLISHED"))
+				.andExpect(jsonPath("$.data.publishedAt").value(created.get("publishedAt").asText()))
+				.andExpect(jsonPath("$.data.content").value("Original content"));
+
+		mockMvc.perform(get(publicEndpoint)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.entryContext.mood").value("CALM"))
+				.andExpect(jsonPath("$.data.entryContext.place.label").value("上海市"))
+				.andExpect(jsonPath("$.data.entryContext.place.adcode").value("310000"))
+				.andExpect(jsonPath("$.data.entryContext.weather.temperatureC").value(13));
+
+		mockMvc.perform(patch(endpoint).contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isOk());
+		mockMvc.perform(get(publicEndpoint)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.entryContext.place").doesNotExist())
+				.andExpect(jsonPath("$.data.entryContext.weather").doesNotExist());
+	}
+
+	@Test
+	@WithMockUser(username = "admin", roles = {"ADMIN"})
 	public void testPublicPostsCanBeFilteredByDisplayedAuthorName() throws Exception {
 		User admin = userRepository.findByUsername("admin").orElseThrow();
 		admin.setNickname("Pen Name");

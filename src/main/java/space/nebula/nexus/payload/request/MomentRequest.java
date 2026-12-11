@@ -1,5 +1,6 @@
 package space.nebula.nexus.payload.request;
 
+import space.nebula.nexus.payload.EntryContext;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -20,5 +21,11 @@ public record MomentRequest(
 
 		@Schema(description = "Optional attached stock symbol", example = "AAPL") @Size(max = 20, message = "Stock symbol must not exceed 20 characters") String stockSymbol,
 
-		@Schema(description = "When true on create, queue a post to the site-owner X account. Only allowed for public moments. Ignored on update.", example = "false") Boolean shareToX) {
+		@Schema(description = "When true on create, queue a post to the site-owner X account. Only allowed for public moments. Ignored on update.", example = "false") Boolean shareToX,
+
+		@Valid EntryContext entryContext) {
+	public MomentRequest(String content, MomentVisibility visibility, List<MomentImageRequest> images,
+			List<String> topicSlugs, String stockSymbol, Boolean shareToX) {
+		this(content, visibility, images, topicSlugs, stockSymbol, shareToX, null);
+	}
 }

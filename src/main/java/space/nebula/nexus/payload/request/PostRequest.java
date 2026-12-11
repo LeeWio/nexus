@@ -1,5 +1,7 @@
 package space.nebula.nexus.payload.request;
 
+import jakarta.validation.Valid;
+import space.nebula.nexus.payload.EntryContext;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -44,7 +46,9 @@ public record PostRequest(
 
 		@Schema(description = "Set of tag IDs to associate with this post", example = "[1, 2, 5]") Set<Long> tagIds,
 
-		@Schema(description = "Localized post fields keyed by BCP-47 locale") Map<String, PostTranslationRequest> translations) {
+		@Schema(description = "Localized post fields keyed by BCP-47 locale") Map<String, PostTranslationRequest> translations,
+
+		@Valid EntryContext entryContext) {
 	public PostRequest {
 		if (isFeatured == null)
 			isFeatured = false;
@@ -52,8 +56,16 @@ public record PostRequest(
 
 	public PostRequest(String title, String slug, String coverImage, String shaderPreset, String summary,
 			String content, PostContentType contentType, PostStatus status, Boolean isFeatured, Long categoryId,
+			Long seriesId, Integer seriesOrder, Long parentId, Set<Long> tagIds,
+			Map<String, PostTranslationRequest> translations) {
+		this(title, slug, coverImage, shaderPreset, summary, content, contentType, status, isFeatured, categoryId,
+				seriesId, seriesOrder, parentId, tagIds, translations, null);
+	}
+
+	public PostRequest(String title, String slug, String coverImage, String shaderPreset, String summary,
+			String content, PostContentType contentType, PostStatus status, Boolean isFeatured, Long categoryId,
 			Long seriesId, Integer seriesOrder, Long parentId, Set<Long> tagIds) {
 		this(title, slug, coverImage, shaderPreset, summary, content, contentType, status, isFeatured, categoryId,
-				seriesId, seriesOrder, parentId, tagIds, null);
+				seriesId, seriesOrder, parentId, tagIds, null, null);
 	}
 }

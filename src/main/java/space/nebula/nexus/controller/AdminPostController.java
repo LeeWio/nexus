@@ -1,5 +1,6 @@
 package space.nebula.nexus.controller;
 
+import space.nebula.nexus.payload.EntryContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -115,6 +116,15 @@ public class AdminPostController {
 			@RequestHeader(value = "X-Editor-Draft-Revision", required = false) String editorDraftRevision,
 			@Valid @RequestBody PostRequest request) {
 		return postService.updatePost(id, request, parseExpectedRevision(ifMatch), editorDraftRevision);
+	}
+
+	@PatchMapping("/{id}/entry-context")
+	@PreAuthorize("hasPermission(#id, 'Post', 'EDIT')")
+	@Operation(summary = "Update entry context without changing the article or its publication state")
+	public ApiResponse<PostResponse> updateEntryContext(@PathVariable Long id,
+			@RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
+			@Valid @RequestBody EntryContext context) {
+		return postService.updateEntryContext(id, context, parseExpectedRevision(ifMatch));
 	}
 
 	@DeleteMapping("/{id}")

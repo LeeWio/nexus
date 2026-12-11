@@ -1,5 +1,6 @@
 package space.nebula.nexus.payload.response;
 
+import space.nebula.nexus.payload.EntryContext;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Builder;
 import space.nebula.nexus.enums.PostContentType;
@@ -99,9 +100,9 @@ public record PostResponse(@Schema(description = "Post ID") Long id,
 
 		@Schema(description = "Navigation links to adjacent posts") Navigation navigation,
 
-		@Schema(description = "Localized post fields keyed by BCP-47 locale") Map<String, PostTranslationResponse> translations)
-		implements
-			Serializable {
+		@Schema(description = "Localized post fields keyed by BCP-47 locale") Map<String, PostTranslationResponse> translations,
+
+		EntryContext entryContext) implements Serializable {
 	private static final long serialVersionUID = 1L;
 
 	/**
