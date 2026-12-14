@@ -14,8 +14,8 @@ spring:
       enabled: true
   servlet:
     multipart:
-      max-file-size: 10MB
-      max-request-size: 10MB
+      max-file-size: 50MB
+      max-request-size: 51MB
 
   data:
     elasticsearch:
@@ -186,10 +186,29 @@ app:
     max-images: ${X_MAX_IMAGES:4}
   upload:
     location: "uploads"
-    max-size: 10485760
+    max-size: 52428800
   storage:
     type: "local"
-    max-file-size: 10485760
+    max-file-size: 52428800
+    allowed-mime-types:
+      - "image/jpeg"
+      - "image/png"
+      - "image/gif"
+      - "image/webp"
+      - "application/pdf"
+      - "text/plain"
+      - "audio/aac"
+      - "audio/flac"
+      - "audio/mp4"
+      - "audio/mpeg"
+      - "audio/ogg"
+      - "audio/wav"
+      - "audio/webm"
+      - "audio/x-aac"
+      - "audio/x-flac"
+      - "audio/x-m4a"
+      - "audio/x-wav"
+      - "audio/vnd.wave"
     local:
       location: "uploads"
       baseUrl: "/api/v1/public/files/"

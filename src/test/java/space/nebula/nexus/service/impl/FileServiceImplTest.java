@@ -28,6 +28,8 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.endsWith;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -112,6 +114,29 @@ class FileServiceImplTest {
 		verify(storageProvider, times(2)).store(any(), any()); // one for image, one for thumbnail
 		verify(fileRepository).save(any(FileMetadata.class));
 		verify(fileRepository).flush();
+	}
+
+	@Test
+	void uploadFile_AudioFile_Success() throws IOException {
+		MockMultipartFile file = new MockMultipartFile("file", "recording.m4a", "audio/mp4",
+				"audio content".getBytes());
+
+		when(fileRepository.findFirstByFileHash(anyString())).thenReturn(Optional.empty());
+		when(storageProperties.getAllowedMimeTypes()).thenReturn(Arrays.asList("audio/mp4"));
+		when(fileUtil.detectMimeType(any(InputStream.class))).thenReturn("audio/mp4");
+		when(fileUtil.isImage("audio/mp4")).thenReturn(false);
+		when(storageProvider.getUrl(anyString())).thenReturn("http://example.com/recording.m4a");
+		when(fileRepository.save(any(FileMetadata.class))).thenAnswer(i -> {
+			FileMetadata metadata = i.getArgument(0);
+			metadata.setId(101L);
+			return metadata;
+		});
+
+		var response = fileService.uploadFile(file);
+
+		assertEquals(200, response.code());
+		verify(storageProvider).store(any(), endsWith(".m4a"));
+		verify(fileRepository).save(argThat(metadata -> "audio/mp4".equals(metadata.getFileType())));
 	}
 
 	@Test
