@@ -18,9 +18,9 @@ public class StorageProperties {
 	 * List of allowed MIME types for upload.
 	 */
 	private java.util.List<String> allowedMimeTypes = java.util.Arrays.asList("image/jpeg", "image/png", "image/gif",
-			"image/webp", "application/pdf", "text/plain", "audio/aac", "audio/flac", "audio/mp4",
-			"audio/mpeg", "audio/ogg", "audio/wav", "audio/webm", "audio/x-aac", "audio/x-flac", "audio/x-m4a",
-			"audio/x-wav", "audio/vnd.wave");
+			"image/webp", "application/pdf", "text/plain", "audio/aac", "audio/flac", "audio/mp4", "audio/mpeg",
+			"audio/ogg", "audio/wav", "audio/webm", "audio/x-aac", "audio/x-flac", "audio/x-m4a", "audio/x-wav",
+			"audio/vnd.wave");
 
 	/**
 	 * Maximum allowed file size in bytes. Default 50MB.
