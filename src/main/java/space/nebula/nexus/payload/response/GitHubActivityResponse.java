@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.io.Serializable;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 @Schema(description = "Public GitHub contribution activity for the configured profile")
@@ -23,6 +24,7 @@ public record GitHubActivityResponse(
 		@Schema(description = "Opened issues now closed in the returned contribution window") int closedIssues,
 		@Schema(description = "Total reviewed pull requests represented by reviewRepositories") int totalReviews,
 		@Schema(description = "Most recent public pull request review time") Instant latestReviewAt,
+		@Schema(description = "Rolling GitHub profile calendar, oldest day first. Empty for past months or if unavailable.") List<ContributionDay> contributionDays,
 		@Schema(description = "Time at which GitHub returned this snapshot") Instant fetchedAt,
 		@Schema(description = "Whether a live or cached GitHub snapshot is available") boolean available)
 		implements
@@ -30,6 +32,7 @@ public record GitHubActivityResponse(
 	private static final long serialVersionUID = 1L;
 
 	public GitHubActivityResponse {
+		contributionDays = List.copyOf(contributionDays);
 		commitRepositories = List.copyOf(commitRepositories);
 		issueRepositories = List.copyOf(issueRepositories);
 		reviewRepositories = List.copyOf(reviewRepositories);
@@ -38,7 +41,14 @@ public record GitHubActivityResponse(
 	public static GitHubActivityResponse unavailable(String month, String periodLabel, String actor, String login,
 			String profileUrl) {
 		return new GitHubActivityResponse(month, periodLabel, actor, login, profileUrl, List.of(), null, List.of(),
-				List.of(), 0, 0, 0, 0, 0, null, Instant.now(), false);
+				List.of(), 0, 0, 0, 0, 0, null, List.of(), Instant.now(), false);
+	}
+
+	public record ContributionDay(@Schema(description = "Calendar date as reported by GitHub") LocalDate date,
+			@Schema(description = "Daily contribution count", minimum = "0") int count,
+			@Schema(description = "GitHub contribution intensity, from none to fourth quartile", minimum = "0", maximum = "4") int level)
+			implements
+				Serializable {
 	}
 
 	public record RepositoryActivity(@Schema(description = "Repository owner and name") String nameWithOwner,

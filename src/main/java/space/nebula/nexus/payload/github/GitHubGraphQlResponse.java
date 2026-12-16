@@ -1,6 +1,7 @@
 package space.nebula.nexus.payload.github;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 public record GitHubGraphQlResponse(Data data, List<GraphQlError> errors) {
@@ -8,7 +9,20 @@ public record GitHubGraphQlResponse(Data data, List<GraphQlError> errors) {
 	public record Data(User user, RateLimit rateLimit) {
 	}
 
-	public record User(String login, String name, String url, ContributionsCollection contributionsCollection) {
+	public record User(String login, String name, String url, ContributionsCollection contributionsCollection,
+			CalendarCollection calendar) {
+	}
+
+	public record CalendarCollection(ContributionCalendar contributionCalendar) {
+	}
+
+	public record ContributionCalendar(List<Week> weeks) {
+	}
+
+	public record Week(List<Day> contributionDays) {
+	}
+
+	public record Day(LocalDate date, Integer contributionCount, String contributionLevel) {
 	}
 
 	public record ContributionsCollection(List<ContributionsByRepository> commitContributionsByRepository,
@@ -55,6 +69,6 @@ public record GitHubGraphQlResponse(Data data, List<GraphQlError> errors) {
 	public record RateLimit(int cost, int remaining, Instant resetAt) {
 	}
 
-	public record GraphQlError(String message) {
+	public record GraphQlError(String message, List<Object> path) {
 	}
 }

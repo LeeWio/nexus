@@ -15,6 +15,7 @@ import space.nebula.nexus.payload.github.GitHubGraphQlResponse;
 import space.nebula.nexus.payload.github.GitHubGraphQlResponse.ContributionsByRepository;
 import space.nebula.nexus.payload.github.GitHubGraphQlResponse.PullRequestContribution;
 import space.nebula.nexus.payload.response.GitHubActivityResponse;
+import space.nebula.nexus.payload.response.GitHubActivityResponse.ContributionDay;
 import space.nebula.nexus.payload.response.GitHubActivityResponse.PullRequestActivity;
 import space.nebula.nexus.payload.response.GitHubActivityResponse.RepositoryActivity;
 import space.nebula.nexus.payload.response.GitHubStatsResponse;
@@ -27,6 +28,7 @@ import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -57,11 +59,16 @@ public class GitHubServiceImpl implements IGitHubService {
 	private static final int MAX_DESCRIPTION_LENGTH = 240;
 	private static final DateTimeFormatter MONTH_LABEL_FORMATTER = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US);
 	private static final String ACTIVITY_QUERY = """
-			query GitHubActivity($login: String!, $from: DateTime!, $to: DateTime!) {
+			query GitHubActivity($login: String!, $from: DateTime!, $to: DateTime!, $includeCalendar: Boolean!) {
 			  user(login: $login) {
 			    login
 			    name
 			    url
+			    calendar: contributionsCollection @include(if: $includeCalendar) {
+			      contributionCalendar {
+			        weeks { contributionDays { date contributionCount contributionLevel } }
+			      }
+			    }
 			    contributionsCollection(from: $from, to: $to) {
 			      commitContributionsByRepository(maxRepositories: 4) {
 			        repository { nameWithOwner url isPrivate }
@@ -75,7 +82,7 @@ public class GitHubServiceImpl implements IGitHubService {
 			        repository { nameWithOwner url isPrivate }
 			        contributions { totalCount }
 			      }
-			      pullRequestContributions(last: 10, orderBy: {direction: DESC}) {
+			      pullRequestContributions(first: 10, orderBy: {direction: DESC}) {
 			        nodes {
 			          occurredAt
 			          pullRequest {
@@ -107,9 +114,13 @@ public class GitHubServiceImpl implements IGitHubService {
 	@CircuitBreaker(name = "githubService", fallbackMethod = "fallbackActivity")
 	public GitHubActivityResponse retrieveActivity(YearMonth month) {
 		Objects.requireNonNull(month, "month must not be null");
-		String cacheKey = CacheConstants.GITHUB_ACTIVITY_CACHE_PREFIX + month;
+		boolean includeCalendar = month.equals(YearMonth.now(ZoneOffset.UTC));
+		// Keep the previous month's full snapshot out of historical requests after UTC
+		// rollover.
+		String cacheKey = CacheConstants.GITHUB_ACTIVITY_CACHE_PREFIX + githubUsername + ":" + month
+				+ (includeCalendar ? ":calendar" : ":timeline");
 		return redisUtil.get(cacheKey, GitHubActivityResponse.class).orElseGet(() -> {
-			GitHubActivityResponse activity = fetchActivityFromApi(month);
+			GitHubActivityResponse activity = fetchActivityFromApi(month, includeCalendar);
 			redisUtil.set(cacheKey, activity, 1, TimeUnit.HOURS);
 			return activity;
 		});
@@ -213,22 +224,23 @@ public class GitHubServiceImpl implements IGitHubService {
 		return null;
 	}
 
-	private GitHubActivityResponse fetchActivityFromApi(YearMonth month) {
+	private GitHubActivityResponse fetchActivityFromApi(YearMonth month, boolean includeCalendar) {
 		if (githubToken == null || githubToken.isBlank()) {
 			throw new IllegalStateException("GitHub API token is not configured");
 		}
 
 		Instant from = month.atDay(1).atStartOfDay(ZoneOffset.UTC).toInstant();
 		Instant to = month.atEndOfMonth().atTime(LocalTime.MAX).toInstant(ZoneOffset.UTC);
-		Map<String, Object> request = Map.of("query", ACTIVITY_QUERY, "variables",
-				Map.of("login", githubUsername, "from", from.toString(), "to", to.toString()));
+		Map<String, Object> request = Map.of("query", ACTIVITY_QUERY, "variables", Map.of("login", githubUsername,
+				"from", from.toString(), "to", to.toString(), "includeCalendar", includeCalendar));
 
 		GitHubGraphQlResponse response = restClient.post().uri(GITHUB_GRAPHQL_ENDPOINT)
 				.contentType(MediaType.APPLICATION_JSON).accept(MediaType.APPLICATION_JSON)
 				.headers(headers -> headers.setBearerAuth(githubToken)).body(request).retrieve()
 				.body(GitHubGraphQlResponse.class);
 
-		if (response != null && response.errors() != null && !response.errors().isEmpty()) {
+		if (response != null && response.errors() != null && response.errors().stream()
+				.anyMatch(error -> error.path() == null || !error.path().contains("calendar"))) {
 			throw new IllegalStateException("GitHub GraphQL request failed: " + response.errors().getFirst().message());
 		}
 		if (response == null || response.data() == null || response.data().user() == null
@@ -241,7 +253,8 @@ public class GitHubServiceImpl implements IGitHubService {
 		List<RepositoryActivity> commits = mapRepositories(contributions.commitContributionsByRepository());
 		List<RepositoryActivity> issues = mapRepositories(contributions.issueContributionsByRepository());
 		List<RepositoryActivity> reviews = mapRepositories(contributions.pullRequestReviewContributionsByRepository());
-		PullRequestActivity latestPullRequest = findLatestMergedPullRequest(contributions.pullRequestContributions());
+		PullRequestActivity latestPullRequest = findLatestMergedPullRequest(contributions.pullRequestContributions(),
+				month);
 
 		long openIssues = safeIssueContributions(contributions).stream().filter(this::isPublicIssue)
 				.filter(item -> "OPEN".equals(item.issue().state())).count();
@@ -262,7 +275,40 @@ public class GitHubServiceImpl implements IGitHubService {
 		return new GitHubActivityResponse(month.toString(), MONTH_LABEL_FORMATTER.format(month), actor, login,
 				profileUrl, commits, latestPullRequest, issues, reviews, sumCounts(commits), sumCounts(issues),
 				Math.toIntExact(openIssues), Math.toIntExact(closedIssues), sumCounts(reviews), latestReviewAt,
-				Instant.now(), true);
+				includeCalendar ? mapCalendar(user.calendar()) : List.of(), Instant.now(), true);
+	}
+
+	private List<ContributionDay> mapCalendar(GitHubGraphQlResponse.CalendarCollection collection) {
+		if (collection == null || collection.contributionCalendar() == null
+				|| collection.contributionCalendar().weeks() == null) {
+			return List.of();
+		}
+		List<ContributionDay> days = new ArrayList<>();
+		for (var week : collection.contributionCalendar().weeks()) {
+			if (week == null || week.contributionDays() == null) {
+				return List.of();
+			}
+			for (var day : week.contributionDays()) {
+				// Do not shift subsequent weekdays or fabricate zeroes for a partial response.
+				if (day == null || day.date() == null || day.contributionCount() == null || day.contributionCount() < 0
+						|| (!days.isEmpty() && !days.getLast().date().plusDays(1).equals(day.date()))) {
+					return List.of();
+				}
+				int level = switch (day.contributionLevel()) {
+					case "NONE" -> 0;
+					case "FIRST_QUARTILE" -> 1;
+					case "SECOND_QUARTILE" -> 2;
+					case "THIRD_QUARTILE" -> 3;
+					case "FOURTH_QUARTILE" -> 4;
+					case null, default -> -1;
+				};
+				if (level < 0) {
+					return List.of();
+				}
+				days.add(new ContributionDay(day.date(), day.contributionCount(), level));
+			}
+		}
+		return days;
 	}
 
 	private List<RepositoryActivity> mapRepositories(List<ContributionsByRepository> repositories) {
@@ -279,11 +325,12 @@ public class GitHubServiceImpl implements IGitHubService {
 	}
 
 	private PullRequestActivity findLatestMergedPullRequest(
-			GitHubGraphQlResponse.PullRequestContributionConnection contributions) {
+			GitHubGraphQlResponse.PullRequestContributionConnection contributions, YearMonth month) {
 		if (contributions == null || contributions.nodes() == null) {
 			return null;
 		}
 		return contributions.nodes().stream().filter(Objects::nonNull).filter(this::isPublicMergedPullRequest)
+				.filter(item -> YearMonth.from(item.pullRequest().mergedAt().atZone(ZoneOffset.UTC)).equals(month))
 				.max(Comparator.comparing(item -> item.pullRequest().mergedAt()))
 				.map(PullRequestContribution::pullRequest)
 				.map(pullRequest -> new PullRequestActivity(pullRequest.title(), summarize(pullRequest.bodyText()),

@@ -14,6 +14,9 @@ import space.nebula.nexus.repository.ProjectRepository;
 import space.nebula.nexus.utils.RedisUtil;
 
 import java.time.YearMonth;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -44,21 +47,29 @@ class GitHubServiceImplTest {
 				mock(ProjectRepository.class), Runnable::run);
 		ReflectionTestUtils.setField(service, "githubUsername", "LeeWio");
 		ReflectionTestUtils.setField(service, "githubToken", "test-token");
-		YearMonth month = YearMonth.of(2026, 8);
-		String cacheKey = CacheConstants.GITHUB_ACTIVITY_CACHE_PREFIX + month;
+		YearMonth month = YearMonth.now(ZoneOffset.UTC);
+		String cacheKey = CacheConstants.GITHUB_ACTIVITY_CACHE_PREFIX + "LeeWio:" + month + ":calendar";
 		when(redisUtil.get(cacheKey, GitHubActivityResponse.class)).thenReturn(Optional.empty());
 
 		server.expect(requestTo("https://api.github.com/graphql"))
 				.andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer test-token"))
 				.andExpect(content().string(org.hamcrest.Matchers.containsString("GitHubActivity")))
-				.andRespond(withSuccess(GITHUB_ACTIVITY_RESPONSE, MediaType.APPLICATION_JSON));
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("calendar: contributionsCollection")))
+				.andExpect(
+						content().string(org.hamcrest.Matchers.containsString("contributionCount contributionLevel")))
+				.andRespond(withSuccess(GITHUB_ACTIVITY_RESPONSE.replace("2026-08", month.toString()),
+						MediaType.APPLICATION_JSON));
 
 		GitHubActivityResponse activity = service.retrieveActivity(month);
 
 		assertTrue(activity.available());
-		assertEquals("August 2026", activity.periodLabel());
+		assertEquals(month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US)), activity.periodLabel());
 		assertEquals("Wei Li", activity.actor());
 		assertEquals(12, activity.totalCommits());
+		assertEquals(
+				List.of(new GitHubActivityResponse.ContributionDay(month.atDay(1), 0, 0),
+						new GitHubActivityResponse.ContributionDay(month.atDay(2), 13, 4)),
+				activity.contributionDays());
 		assertEquals(3, activity.totalIssues());
 		assertEquals(1, activity.openIssues());
 		assertEquals(1, activity.closedIssues());
@@ -69,8 +80,47 @@ class GitHubServiceImplTest {
 		assertNotNull(activity.latestMergedPullRequest());
 		assertEquals("LeeWio/odyssey", activity.latestMergedPullRequest().repositoryNameWithOwner());
 		assertEquals(18, activity.latestMergedPullRequest().additions());
-		assertEquals("2026-08-13T08:00:00Z", activity.latestReviewAt().toString());
+		assertEquals(month + "-13T08:00:00Z", activity.latestReviewAt().toString());
 		verify(redisUtil).set(cacheKey, activity, 1, TimeUnit.HOURS);
+		server.verify();
+	}
+
+	@Test
+	void historicalRequestsUseTimelineOnlyCacheAfterMonthRollover() {
+		RestClient.Builder builder = RestClient.builder();
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		RedisUtil redis = mock(RedisUtil.class);
+		var service = new GitHubServiceImpl(builder.build(), redis, mock(ProjectRepository.class), Runnable::run);
+		ReflectionTestUtils.setField(service, "githubUsername", "LeeWio");
+		ReflectionTestUtils.setField(service, "githubToken", "test-token");
+		YearMonth month = YearMonth.now(ZoneOffset.UTC).minusMonths(1);
+		server.expect(requestTo("https://api.github.com/graphql"))
+				.andExpect(content().string(org.hamcrest.Matchers.containsString("\"includeCalendar\":false")))
+				.andRespond(withSuccess(GITHUB_ACTIVITY_RESPONSE, MediaType.APPLICATION_JSON));
+		var activity = service.retrieveActivity(month);
+		assertTrue(activity.contributionDays().isEmpty());
+		assertEquals(12, activity.totalCommits());
+		String key = CacheConstants.GITHUB_ACTIVITY_CACHE_PREFIX + "LeeWio:" + month + ":timeline";
+		verify(redis).get(key, GitHubActivityResponse.class);
+		verify(redis).set(key, activity, 1, TimeUnit.HOURS);
+		server.verify();
+	}
+
+	@Test
+	void calendarErrorsDoNotHideTheMonthlyTimeline() {
+		RestClient.Builder builder = RestClient.builder();
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		var service = new GitHubServiceImpl(builder.build(), mock(RedisUtil.class), mock(ProjectRepository.class),
+				Runnable::run);
+		ReflectionTestUtils.setField(service, "githubUsername", "LeeWio");
+		ReflectionTestUtils.setField(service, "githubToken", "test-token");
+		server.expect(requestTo("https://api.github.com/graphql")).andRespond(withSuccess("""
+				{"data":{"user":{"login":"LeeWio","calendar":null,"contributionsCollection":{}}},
+				 "errors":[{"message":"unavailable","path":["user","calendar","contributionCalendar"]}]}
+				""", MediaType.APPLICATION_JSON));
+		var activity = service.retrieveActivity(YearMonth.now(ZoneOffset.UTC));
+		assertTrue(activity.available());
+		assertTrue(activity.contributionDays().isEmpty());
 		server.verify();
 	}
 
@@ -109,6 +159,10 @@ class GitHubServiceImplTest {
 			      "login": "LeeWio",
 			      "name": "Wei Li",
 			      "url": "https://github.com/LeeWio",
+			      "calendar": {"contributionCalendar":{"weeks":[
+			        {"contributionDays":[{"date":"2026-08-01","contributionCount":0,"contributionLevel":"NONE"}]},
+			        {"contributionDays":[{"date":"2026-08-02","contributionCount":13,"contributionLevel":"FOURTH_QUARTILE"}]}
+			      ]}},
 			      "contributionsCollection": {
 			        "commitContributionsByRepository": [
 			          {"repository":{"nameWithOwner":"LeeWio/odyssey","url":"https://github.com/LeeWio/odyssey","isPrivate":false},"contributions":{"totalCount":12}},
