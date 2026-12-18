@@ -238,10 +238,10 @@ public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificat
 	void incrementFavorites(Long id, Long delta);
 
 	@Query("""
-			select new space.nebula.nexus.repository.projection.PostAssetText(p.id, p.title, p.coverImage, p.content, p.summary)
+			select new space.nebula.nexus.repository.projection.PostAssetText(p.id, p.title, p.coverImage, p.content, p.summary, cast(p.music as String))
 			from Post p
 			where :term is null or locate(:term, p.coverImage) > 0 or locate(:term, cast(p.content as String)) > 0
-			   or locate(:term, cast(p.summary as String)) > 0
+			   or locate(:term, cast(p.summary as String)) > 0 or locate(:term, cast(p.music as String)) > 0
 			order by p.id
 			""")
 	List<PostAssetText> findAssetReferenceText(String term);

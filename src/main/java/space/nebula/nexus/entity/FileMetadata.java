@@ -1,5 +1,8 @@
 package space.nebula.nexus.entity;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+import space.nebula.nexus.payload.MusicDetails;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -47,6 +50,17 @@ public class FileMetadata extends BaseEntity {
 
 	@Column(name = "file_hash", length = 64)
 	private String fileHash;
+
+	@JdbcTypeCode(SqlTypes.JSON)
+	@Column(name = "music_details", columnDefinition = "json")
+	private MusicDetails musicDetails;
+
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "music_cover_id")
+	private FileMetadata musicCover;
+
+	@Column(name = "music_position")
+	private Integer musicPosition;
 
 	@Column(name = "reference_count", nullable = false)
 	private Integer referenceCount = 1;

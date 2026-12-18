@@ -3,6 +3,7 @@ package space.nebula.nexus.entity;
 import org.hibernate.type.SqlTypes;
 import org.hibernate.annotations.JdbcTypeCode;
 import space.nebula.nexus.payload.EntryContext;
+import space.nebula.nexus.payload.ArticleMusic;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -55,6 +56,10 @@ public class Post extends BaseEntity {
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "entry_context", columnDefinition = "json")
 	private EntryContext entryContext;
+
+	@JdbcTypeCode(SqlTypes.JSON)
+	@Column(name = "music", columnDefinition = "json")
+	private ArticleMusic music;
 
 	@Column(length = 500)
 	private String summary;

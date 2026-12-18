@@ -6,7 +6,11 @@ import org.springframework.stereotype.Component;
 import space.nebula.nexus.common.constant.BusinessCode;
 import space.nebula.nexus.common.exception.BusinessException;
 import space.nebula.nexus.payload.request.PostRequest;
+import space.nebula.nexus.payload.ArticleMusic;
+import space.nebula.nexus.entity.FileMetadata;
+import java.util.stream.Collectors;
 import space.nebula.nexus.repository.CategoryRepository;
+import space.nebula.nexus.repository.FileRepository;
 
 /**
  * Specialized validator for blog post business rules.
@@ -19,11 +23,12 @@ public class PostValidator {
 	private static final int MAX_CONTENT_LENGTH = 1_000_000;
 
 	private final CategoryRepository categoryRepository;
+	private final FileRepository fileRepository;
 
 	/**
 	 * Validates the metadata and constraints for creating or updating a post.
 	 */
-	public void validatePostRequest(PostRequest request) {
+	public ArticleMusic validatePostRequest(PostRequest request) {
 		// 1. Content integrity
 		Assert.notBlank(request.title(),
 				() -> new BusinessException(BusinessCode.BAD_REQUEST, "Post title is required"));
@@ -44,5 +49,19 @@ public class PostValidator {
 			Assert.isTrue(categoryRepository.existsById(request.categoryId()),
 					() -> new BusinessException(BusinessCode.BAD_REQUEST, "Selected category does not exist"));
 		}
+		var music = request.music();
+		if (music == null)
+			return null;
+		var ids = music.tracks().stream().map(ArticleMusic.Track::fileId).distinct().toList();
+		if (ids.contains(null) || ids.isEmpty() || ids.size() != music.tracks().size() || ids.size() > 50)
+			throw new BusinessException("Select distinct uploaded audio files");
+		var files = fileRepository.findAllById(ids).stream().collect(Collectors.toMap(FileMetadata::getId, f -> f));
+		return new ArticleMusic(music.autoplay(), music.tracks().stream().map(track -> {
+			var file = files.get(track.fileId());
+			if (file == null || Boolean.TRUE.equals(file.getIsDeleted()) || !file.getFileType().startsWith("audio/")
+					|| !file.getFileUrl().equals(track.src()))
+				throw new BusinessException("Select an uploaded audio file");
+			return ArticleMusic.Track.from(file);
+		}).toList());
 	}
 }

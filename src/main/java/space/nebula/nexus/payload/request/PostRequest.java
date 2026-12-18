@@ -2,6 +2,7 @@ package space.nebula.nexus.payload.request;
 
 import jakarta.validation.Valid;
 import space.nebula.nexus.payload.EntryContext;
+import space.nebula.nexus.payload.ArticleMusic;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -48,7 +49,9 @@ public record PostRequest(
 
 		@Schema(description = "Localized post fields keyed by BCP-47 locale") Map<String, PostTranslationRequest> translations,
 
-		@Valid EntryContext entryContext) {
+		@Valid EntryContext entryContext,
+
+		@Valid ArticleMusic music) {
 	public PostRequest {
 		if (isFeatured == null)
 			isFeatured = false;
@@ -59,13 +62,13 @@ public record PostRequest(
 			Long seriesId, Integer seriesOrder, Long parentId, Set<Long> tagIds,
 			Map<String, PostTranslationRequest> translations) {
 		this(title, slug, coverImage, shaderPreset, summary, content, contentType, status, isFeatured, categoryId,
-				seriesId, seriesOrder, parentId, tagIds, translations, null);
+				seriesId, seriesOrder, parentId, tagIds, translations, null, null);
 	}
 
 	public PostRequest(String title, String slug, String coverImage, String shaderPreset, String summary,
 			String content, PostContentType contentType, PostStatus status, Boolean isFeatured, Long categoryId,
 			Long seriesId, Integer seriesOrder, Long parentId, Set<Long> tagIds) {
 		this(title, slug, coverImage, shaderPreset, summary, content, contentType, status, isFeatured, categoryId,
-				seriesId, seriesOrder, parentId, tagIds, null, null);
+				seriesId, seriesOrder, parentId, tagIds, null, null, null);
 	}
 }
