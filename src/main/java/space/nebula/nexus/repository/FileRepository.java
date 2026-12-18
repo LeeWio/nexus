@@ -21,6 +21,32 @@ public interface FileRepository extends JpaRepository<FileMetadata, Long>, JpaSp
 	@EntityGraph(attributePaths = {"uploader"})
 	Optional<FileMetadata> findByFileName(String fileName);
 
+	@EntityGraph(attributePaths = {"musicCover"})
+	@Query("""
+			select f from FileMetadata f where f.isDeleted = false and f.fileType like 'audio/%'
+			and (:term = '' or locate(:term, lower(f.originalName)) > 0
+			  or locate(:term, lower(cast(f.musicDetails as String))) > 0)
+			order by f.id desc
+			""")
+	Page<FileMetadata> searchMusic(String term, Pageable pageable);
+	@org.springframework.data.jpa.repository.Modifying(clearAutomatically = true)
+	@Query("update FileMetadata f set f.musicPosition = null, f.version = f.version + 1 where f.musicPosition is not null")
+	void clearMusicPositions();
+
+	@EntityGraph(attributePaths = {"musicCover"})
+	List<FileMetadata> findByIsDeletedFalseAndMusicPositionIsNotNullOrderByMusicPosition();
+
+	@Query("""
+			select f.musicCover.id as fileId, f.id as trackId from FileMetadata f
+			where f.isDeleted = false and f.musicCover is not null and (:fileId is null or f.musicCover.id = :fileId)
+			""")
+	List<CoverReference> findMusicCovers(Long fileId);
+
+	interface CoverReference {
+		Long getFileId();
+		Long getTrackId();
+	}
+
 	Optional<FileMetadata> findFirstByFileHash(String fileHash);
 
 	List<FileMetadata> findByIsDeletedFalseAndCreatedAtBefore(LocalDateTime cutoff);

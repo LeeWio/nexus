@@ -297,4 +297,70 @@ public class PostControllerIntegrationTest {
 				.andExpect(jsonPath("$.data.archiveReason").doesNotExist())
 				.andExpect(jsonPath("$.data.publishedAt").doesNotExist());
 	}
+
+	@Autowired
+	private space.nebula.nexus.repository.FileRepository files;
+
+	private long addAudio(String name) {
+		var file = new space.nebula.nexus.entity.FileMetadata();
+		file.setFileName(name);
+		file.setFileUrl("/files/" + name);
+		file.setOriginalName(name);
+		file.setFileSize(123L);
+		file.setFileType("audio/mpeg");
+		return files.saveAndFlush(file).getId();
+	}
+
+	@Test
+	@WithMockUser(username = "admin", roles = {"ADMIN"})
+	void musicIsOrderedValidatedAndRemovable() throws Exception {
+		long first = addAudio("first.mp3");
+		long second = addAudio("second.mp3");
+		String music = """
+				{"autoplay":true,"tracks":[{"fileId":%d,"src":"/files/second.mp3"},{"fileId":%d,"src":"/files/first.mp3"}]}
+				"""
+				.formatted(second, first);
+		String body = """
+				{"title":"Music","slug":"music-check","status":"PUBLISHED","content":"Hello","music":%s}
+				""";
+		var endpoint = "/api/v1/admin/posts";
+		mockMvc.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON)
+				.content(body.formatted(music.replace("/files/first.mp3", "https://example.invalid/a.mp3"))))
+				.andExpect(status().isBadRequest());
+		mockMvc.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON)
+				.content(body.formatted(music.replace("\"fileId\":" + first + ",", ""))))
+				.andExpect(status().isBadRequest());
+		var response = mockMvc
+				.perform(post(endpoint).contentType(MediaType.APPLICATION_JSON).content(body.formatted(music)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.music.tracks[0].fileId").value(second))
+				.andReturn().getResponse();
+		var id = objectMapper.readTree(response.getContentAsString()).at("/data/id").asLong();
+		mockMvc.perform(
+				put(endpoint + "/" + id).contentType(MediaType.APPLICATION_JSON).content(body.formatted("null")))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.music").doesNotExist());
+		mockMvc.perform(get(endpoint + "/" + id)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.music").doesNotExist());
+	}
+
+	@Test
+	@WithMockUser(username = "admin", roles = {"ADMIN"})
+	void homeMusicOnlyContainsTheSelectedLibraryTracks() throws Exception {
+		long first = addAudio("one.mp3");
+		long second = addAudio("two.mp3");
+		mockMvc.perform(get("/api/v1/admin/music")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.total").value(2));
+		mockMvc.perform(put("/api/v1/admin/music/" + second).contentType(MediaType.APPLICATION_JSON).content("""
+				{"title":"Garden","artist":"Artist","lyrics":"[00:01]Garden"}
+				""")).andExpect(status().isOk());
+		String endpoint = "/api/v1/admin/music/home";
+		mockMvc.perform(put(endpoint).contentType(MediaType.APPLICATION_JSON).content("[" + second + "," + first + "]"))
+				.andExpect(status().isOk());
+		mockMvc.perform(get("/api/v1/public/music/home")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data[0].title").value("Garden"))
+				.andExpect(jsonPath("$.data[1].fileId").value(first));
+		mockMvc.perform(get("/api/v1/public/music/lyrics/two.mp3")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data").value("[00:01]Garden"));
+		mockMvc.perform(put(endpoint).contentType(MediaType.APPLICATION_JSON).content("[]")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data").isEmpty());
+	}
 }

@@ -115,13 +115,14 @@ public class PostServiceImpl implements IPostService {
 	@org.springframework.cache.annotation.CacheEvict(value = {CacheConstants.BLOG_POSTS,
 			CacheConstants.SEO}, allEntries = true)
 	public ApiResponse<PostResponse> createPost(PostRequest request, String editorDraftRevision) {
-		postValidator.validatePostRequest(request);
+		var music = postValidator.validatePostRequest(request);
 		String uniqueSlug = slugService.generateUniqueSlug(request.slug(), request.title(),
 				s -> postRepository.findBySlug(s).isPresent());
 		User currentAuthor = SecurityUtil.getCurrentUserOrThrow(userRepository);
 
 		Post newPost = new Post();
 		postMapper.updateEntity(newPost, request);
+		newPost.setMusic(music);
 		TranslationSync.post(newPost, request.translations());
 		newPost.setSlug(uniqueSlug);
 		newPost.setAuthor(currentAuthor);
@@ -193,7 +194,7 @@ public class PostServiceImpl implements IPostService {
 			CacheConstants.SEO}, allEntries = true)
 	public ApiResponse<PostResponse> updatePost(Long id, PostRequest request, Integer expectedRevisionNumber,
 			String editorDraftRevision) {
-		postValidator.validatePostRequest(request);
+		var music = postValidator.validatePostRequest(request);
 		Post existingPost = findPostForUpdateOrThrow(id);
 		postRevisionService.assertExpectedRevision(id, expectedRevisionNumber);
 
@@ -216,6 +217,7 @@ public class PostServiceImpl implements IPostService {
 		}
 
 		postMapper.updateEntity(existingPost, request);
+		existingPost.setMusic(music);
 		TranslationSync.post(existingPost, request.translations());
 
 		// Only administrators may change workflow or featured state through the
@@ -342,6 +344,7 @@ public class PostServiceImpl implements IPostService {
 		copiedPost.setSlug(generateCopySlug(source, copiedTitle));
 		copiedPost.setCoverImage(source.getCoverImage());
 		copiedPost.setShaderPreset(source.getShaderPreset());
+		copiedPost.setMusic(source.getMusic());
 		copiedPost.setSummary(source.getSummary());
 		copiedPost.setContent(source.getContent());
 		copiedPost.setContentType(source.getContentType());

@@ -54,7 +54,7 @@ public class AbandonedAssetsCleanupTask {
 		for (FileMetadata file : potentialOrphans) {
 			String fileName = file.getFileName();
 
-			if (!usage.isInUse(file) && !assetUsageService.isInArticleHistory(file)
+			if (file.getMusicDetails() == null && !usage.isInUse(file) && !assetUsageService.isInArticleHistory(file)
 					&& !assetUsageService.isInEditorDraft(file)) {
 				try {
 					// Delete metadata in the transaction first. Physical objects are removed only

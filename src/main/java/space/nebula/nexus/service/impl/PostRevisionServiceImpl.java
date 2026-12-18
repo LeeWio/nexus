@@ -204,13 +204,14 @@ public class PostRevisionServiceImpl implements IPostRevisionService {
 				post.getSummary(), post.getContent(), post.getContentType(), post.getStatus(), post.getIsFeatured(),
 				post.getCategory() == null ? null : post.getCategory().getId(), tagIds,
 				post.getSeries() == null ? null : post.getSeries().getId(), post.getSeriesOrder(),
-				post.getParent() == null ? null : post.getParent().getId(), post.getEntryContext());
+				post.getParent() == null ? null : post.getParent().getId(), post.getEntryContext(), post.getMusic());
 	}
 
 	private PostRevisionSnapshot snapshotFor(PostRevision revision) {
 		if (revision.getSnapshotJson() == null) {
 			return new PostRevisionSnapshot(revision.getTitle(), null, null, null, revision.getSummary(),
-					revision.getContent(), revision.getContentType(), null, false, null, Set.of(), null, null, null);
+					revision.getContent(), revision.getContentType(), null, false, null, Set.of(), null, null, null,
+					null, null);
 		}
 		try {
 			return objectMapper.readValue(revision.getSnapshotJson(), PostRevisionSnapshot.class);
@@ -237,6 +238,7 @@ public class PostRevisionServiceImpl implements IPostRevisionService {
 		post.setCoverImage(snapshot.coverImage());
 		post.setShaderPreset(snapshot.shaderPreset());
 		post.setEntryContext(snapshot.entryContext());
+		post.setMusic(snapshot.music());
 		post.setIsFeatured(Boolean.TRUE.equals(snapshot.featured()));
 		restoreCategory(post, snapshot.categoryId());
 		restoreTags(post, snapshot.tagIds());

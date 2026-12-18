@@ -45,6 +45,7 @@ public interface PostMapper {
 	@Mapping(target = "translations", source = "translations")
 	PostDigestResponse toDigestResponse(Post post);
 
+	@Mapping(target = "music", ignore = true)
 	@BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
 	@Mapping(target = "id", ignore = true)
 	@Mapping(target = "lockVersion", ignore = true)

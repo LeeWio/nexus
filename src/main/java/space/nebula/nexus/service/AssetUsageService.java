@@ -86,6 +86,9 @@ public class AssetUsageService {
 		return new Snapshot(posts.findAssetReferenceText(term), comments.findAssetReferenceText(term),
 				users.findAssetReferenceText(term), projects.findAssetReferenceText(term),
 				series.findAssetReferenceText(term), friendLinks.findAssetReferenceText(term),
+				files.findMusicCovers(fileId).stream()
+						.collect(groupingBy(FileRepository.CoverReference::getFileId,
+								mapping(FileRepository.CoverReference::getTrackId, toList()))),
 				files.findMomentAssetReferences(fileId).stream()
 						.collect(groupingBy(FileRepository.MomentAssetReference::getFileId,
 								mapping(FileRepository.MomentAssetReference::getMomentId, toList()))));
@@ -110,7 +113,7 @@ public class AssetUsageService {
 
 	public record Snapshot(List<PostAssetText> posts, List<AssetReferenceText> comments, List<AssetReferenceText> users,
 			List<AssetReferenceText> projects, List<AssetReferenceText> series, List<AssetReferenceText> friendLinks,
-			Map<Long, List<Long>> moments) {
+			Map<Long, List<Long>> covers, Map<Long, List<Long>> moments) {
 
 		public boolean isInUse(FileMetadata file) {
 			return locations(file).findAny().isPresent();
@@ -132,9 +135,17 @@ public class AssetUsageService {
 				if (matches.test(post.summary())) {
 					locations.add(new Location(Kind.ARTICLE_SUMMARY, post.id(), post.title()));
 				}
+				if (matches.test(post.music())) {
+					locations.add(new Location(Kind.MUSIC_TRACK, post.id(), post.title()));
+				}
 				return locations.build();
 			});
 			return Stream.of(
+					file.getMusicPosition() == null
+							? Stream.<Location>empty()
+							: Stream.of(new Location(Kind.HOME_MUSIC, file.getId(), file.getOriginalName())),
+					covers.getOrDefault(file.getId(), List.of()).stream()
+							.map(id -> new Location(Kind.MUSIC_COVER, id, null)),
 					moments.getOrDefault(file.getId(), List.of()).stream()
 							.map(id -> new Location(Kind.MOMENT, id, null)),
 					articleUses, matchingLocations(comments, Kind.COMMENT, matches),
