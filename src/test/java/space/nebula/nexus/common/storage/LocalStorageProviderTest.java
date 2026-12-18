@@ -3,6 +3,8 @@ package space.nebula.nexus.common.storage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import space.nebula.nexus.config.StorageProperties;
+import space.nebula.nexus.common.exception.BusinessException;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -52,5 +54,36 @@ class LocalStorageProviderTest {
 		try (var in = provider.open("note.txt")) {
 			assertEquals("field note", new String(in.readAllBytes()));
 		}
+	}
+
+	@Test
+	void rejectsRootAbsoluteAndParentPaths() {
+		var properties = new StorageProperties();
+		properties.getLocal().setLocation(storageDirectory.toString());
+		var provider = new LocalStorageProvider(properties);
+		for (var name : java.util.List.of("", ".", "static/..", "../other", "dir\\file",
+				storageDirectory.resolve("audio.mp3").toString())) {
+			assertThrows(BusinessException.class, () -> provider.store(java.io.InputStream.nullInputStream(), name));
+			assertThrows(BusinessException.class, () -> provider.delete(name));
+			assertThrows(BusinessException.class, () -> provider.open(name));
+			assertThrows(BusinessException.class, () -> provider.exists(name));
+		}
+	}
+
+	@Test
+	void rejectsLinkedParentsAndObjects(@TempDir Path outside) throws IOException {
+		var properties = new StorageProperties();
+		properties.getLocal().setLocation(storageDirectory.toString());
+		var provider = new LocalStorageProvider(properties);
+		var original = Files.writeString(outside.resolve("audio.mp3"), "original");
+		Files.createSymbolicLink(storageDirectory.resolve("alias"), outside);
+		Files.createSymbolicLink(storageDirectory.resolve("track.mp3"), original);
+		for (var name : java.util.List.of("alias/audio.mp3", "track.mp3")) {
+			assertThrows(BusinessException.class, () -> provider.store(java.io.InputStream.nullInputStream(), name));
+			assertThrows(BusinessException.class, () -> provider.delete(name));
+			assertThrows(BusinessException.class, () -> provider.open(name));
+			assertThrows(BusinessException.class, () -> provider.exists(name));
+		}
+		assertEquals("original", Files.readString(original));
 	}
 }

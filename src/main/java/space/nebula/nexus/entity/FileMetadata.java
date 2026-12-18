@@ -55,6 +55,18 @@ public class FileMetadata extends BaseEntity {
 	@Column(name = "music_details", columnDefinition = "json")
 	private MusicDetails musicDetails;
 
+	@lombok.Setter(lombok.AccessLevel.NONE)
+	@Column(name = "music_search", length = 602)
+	private String musicSearch;
+
+	public void setMusicDetails(MusicDetails details) {
+		this.musicDetails = details;
+		this.musicSearch = details == null
+				? null
+				: java.util.stream.Stream.of(details.title(), details.artist(), details.album())
+						.filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.joining("\n"));
+	}
+
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = "music_cover_id")
 	private FileMetadata musicCover;

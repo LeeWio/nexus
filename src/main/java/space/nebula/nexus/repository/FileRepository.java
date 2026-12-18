@@ -25,7 +25,7 @@ public interface FileRepository extends JpaRepository<FileMetadata, Long>, JpaSp
 	@Query("""
 			select f from FileMetadata f where f.isDeleted = false and f.fileType like 'audio/%'
 			and (:term = '' or locate(:term, lower(f.originalName)) > 0
-			  or locate(:term, lower(cast(f.musicDetails as String))) > 0)
+			  or locate(:term, lower(f.musicSearch)) > 0)
 			order by f.id desc
 			""")
 	Page<FileMetadata> searchMusic(String term, Pageable pageable);

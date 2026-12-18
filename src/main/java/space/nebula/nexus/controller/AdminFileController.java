@@ -58,8 +58,9 @@ public class AdminFileController {
 	@Operation(summary = "Upload a file", description = "Securely uploads a file and returns its metadata including URLs.")
 	@RateLimit(count = 20, time = 1, unit = TimeUnit.MINUTES, message = "Too many file uploads. Please wait a moment.")
 	public ApiResponse<FileResponse> uploadFile(
-			@Parameter(description = "The file payload to upload") @RequestParam("file") MultipartFile file) {
-		return fileService.uploadFile(file);
+			@Parameter(description = "The file payload to upload") @RequestParam("file") MultipartFile file,
+			@RequestParam(defaultValue = "false") boolean musicImport) {
+		return fileService.uploadFile(file, musicImport);
 	}
 
 	@GetMapping("/{fileName}/usage")

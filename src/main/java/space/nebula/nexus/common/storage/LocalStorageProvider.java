@@ -1,6 +1,5 @@
 package space.nebula.nexus.common.storage;
 
-import cn.hutool.core.lang.Assert;
 import lombok.extern.slf4j.Slf4j;
 import space.nebula.nexus.common.exception.BusinessException;
 import space.nebula.nexus.config.StorageProperties;
@@ -24,12 +23,12 @@ public class LocalStorageProvider implements StorageProvider {
 	private final String baseUrl;
 
 	public LocalStorageProvider(StorageProperties properties) {
-		this.rootLocation = Paths.get(properties.getLocal().getLocation()).toAbsolutePath().normalize();
+		Path configuredRoot = Paths.get(properties.getLocal().getLocation()).toAbsolutePath().normalize();
 		this.baseUrl = properties.getLocal().getBaseUrl();
 		try {
-			Files.createDirectories(this.rootLocation);
+			this.rootLocation = Files.createDirectories(configuredRoot).toRealPath();
 		} catch (IOException e) {
-			throw new BusinessException("Storage location could not be initialized: " + this.rootLocation);
+			throw new BusinessException("Storage location could not be initialized: " + configuredRoot);
 		}
 	}
 
@@ -74,24 +73,19 @@ public class LocalStorageProvider implements StorageProvider {
 	}
 
 	private Path validateFilenameAndResolve(String filename) throws IOException {
-		// Strict check: No parent directory references allowed to prevent traversal
-		// attacks,
-		// but allow subfolders/separators for structured paths (e.g.,
-		// static/posts/file.html)
-		Assert.isFalse(filename.contains(".."), () -> new BusinessException("Invalid filename format"));
+		if (filename == null || filename.isBlank() || filename.contains("..") || filename.contains("\\")
+				|| filename.indexOf(0) >= 0 || Path.of(filename).isAbsolute())
+			throw new BusinessException("Invalid filename format");
 
-		Path resolved = rootLocation.resolve(filename).normalize().toAbsolutePath();
+		Path resolved = rootLocation.resolve(filename).normalize();
+		if (!resolved.startsWith(rootLocation) || resolved.equals(rootLocation))
+			throw new BusinessException("File path is outside the storage directory");
 
-		// Additional safety check: Ensure destination is still within rootLocation
-		String destPath = resolved.toFile().getCanonicalPath();
-		String rootPath = this.rootLocation.toFile().getCanonicalPath();
-		if (!rootPath.endsWith(java.io.File.separator)) {
-			rootPath += java.io.File.separator;
+		// Nested static pages are valid, but no object or parent may be a symlink.
+		for (Path part = resolved; !part.equals(rootLocation); part = part.getParent()) {
+			if (Files.isSymbolicLink(part))
+				throw new BusinessException("Storage paths cannot contain symbolic links");
 		}
-
-		Assert.isTrue(destPath.startsWith(rootPath),
-				() -> new BusinessException("File path is outside the storage directory"));
-
 		return resolved;
 	}
 

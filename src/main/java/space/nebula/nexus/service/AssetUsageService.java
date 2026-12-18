@@ -49,7 +49,10 @@ public class AssetUsageService {
 						revision.title() + " · v" + revision.versionNumber()));
 		var draftLocations = drafts
 				.findAssetReferences(file.getFileName(), thumbnailObjectName(file), Limit.unlimited()).stream()
-				.map(id -> new Location(Kind.EDITOR_DRAFT, id, "Article editor draft"));
+				.map(draft -> new Location(Kind.EDITOR_DRAFT, draft.getId(),
+						"new".equals(draft.getIdentifier())
+								? "#" + draft.getId()
+								: "#" + draft.getId() + " · " + draft.getIdentifier()));
 		var references = Stream.concat(loadFor(file).locations(file), Stream.concat(revisionLocations, draftLocations))
 				.toList();
 		return new AssetUsageResponse(references.size(),

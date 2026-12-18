@@ -335,6 +335,10 @@ public class PostControllerIntegrationTest {
 				.andExpect(status().isOk()).andExpect(jsonPath("$.data.music.tracks[0].fileId").value(second))
 				.andReturn().getResponse();
 		var id = objectMapper.readTree(response.getContentAsString()).at("/data/id").asLong();
+		mockMvc.perform(put(endpoint + "/" + id).contentType(MediaType.APPLICATION_JSON)
+				.content(body.replace(",\"music\":%s", "").replace("Hello", "Older editor"))).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.music.tracks[0].fileId").value(second))
+				.andExpect(jsonPath("$.data.music.tracks[1].fileId").value(first));
 		mockMvc.perform(
 				put(endpoint + "/" + id).contentType(MediaType.APPLICATION_JSON).content(body.formatted("null")))
 				.andExpect(status().isOk()).andExpect(jsonPath("$.data.music").doesNotExist());
@@ -362,5 +366,53 @@ public class PostControllerIntegrationTest {
 				.andExpect(jsonPath("$.data").value("[00:01]Garden"));
 		mockMvc.perform(put(endpoint).contentType(MediaType.APPLICATION_JSON).content("[]")).andExpect(status().isOk())
 				.andExpect(jsonPath("$.data").isEmpty());
+	}
+
+	@Test
+	@WithMockUser(username = "admin", roles = {"ADMIN"})
+	void searchUsesOnlyNamesAndTagsAndPaginatesInStableOrder() throws Exception {
+		String path = "/api/v1/admin/music";
+		long first = addAudio("Original.mp3");
+		mockMvc.perform(put(path + "/" + first).contentType(MediaType.APPLICATION_JSON).content("""
+				{"title":"月亮","artist":"Nina","album":"Garden","lyrics":"OnlyLyricsWord","peaks":[0.42]}
+				""")).andExpect(status().isOk());
+		for (String term : java.util.List.of("Original", "月亮", "NINA", "garden"))
+			mockMvc.perform(get(path).param("keyword", term)).andExpect(status().isOk())
+					.andExpect(jsonPath("$.data.total").value(1));
+		for (String term : java.util.List.of("OnlyLyricsWord", "0.42", "peaks"))
+			mockMvc.perform(get(path).param("keyword", term)).andExpect(status().isOk())
+					.andExpect(jsonPath("$.data.total").value(0));
+		for (int i = 0; i < 12; i++)
+			addAudio("other" + i + ".mp3");
+		mockMvc.perform(get(path).param("page", "1")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.data.totalPages").value(2))
+				.andExpect(jsonPath("$.data.list[0].track.fileId").value(first));
+	}
+
+	@Test
+	@WithMockUser(username = "admin", roles = {"ADMIN"})
+	void onlyPendingCoversCanBeCompletedAndStaleWritesFail() throws Exception {
+		String path = "/api/v1/admin/music/" + addAudio("record.mp3");
+		long coverId = addAudio("art.png");
+		var image = files.findById(coverId).orElseThrow();
+		image.setFileType("image/png");
+		files.flush();
+		String retry = "{\"title\":\"Tags\",\"coverId\":" + coverId + "}";
+		mockMvc.perform(put(path).param("initializeOnly", "true").contentType(MediaType.APPLICATION_JSON).content("""
+				{"title":"Original","coverPending":true,"lyrics":"Keep me"}
+				""")).andExpect(status().isOk()).andExpect(jsonPath("$.data.coverPending").value(true));
+		mockMvc.perform(
+				put(path).param("initializeOnly", "true").contentType(MediaType.APPLICATION_JSON).content(retry))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.track.title").value("Original"))
+				.andExpect(jsonPath("$.data.lyrics").value("Keep me"))
+				.andExpect(jsonPath("$.data.coverId").value(coverId));
+		mockMvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"Manual\"}"))
+				.andExpect(status().isOk());
+		mockMvc.perform(
+				put(path).param("initializeOnly", "true").contentType(MediaType.APPLICATION_JSON).content(retry))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.data.track.title").value("Manual"))
+				.andExpect(jsonPath("$.data.coverId").doesNotExist());
+		mockMvc.perform(put(path).param("expectedVersion", "0").contentType(MediaType.APPLICATION_JSON).content(retry))
+				.andExpect(status().isConflict());
 	}
 }

@@ -39,8 +39,9 @@ public class MusicController {
 	@PutMapping("/admin/music/{id}")
 	@PreAuthorize("hasRole('ADMIN')")
 	public ApiResponse<Entry> save(@PathVariable long id, @Valid @RequestBody MusicDetails details,
-			@RequestParam(defaultValue = "false") boolean initializeOnly) {
-		return ApiResponse.success(music.save(id, details, initializeOnly));
+			@RequestParam(defaultValue = "false") boolean initializeOnly,
+			@RequestParam(required = false) Long expectedVersion) {
+		return ApiResponse.success(music.save(id, details, initializeOnly, expectedVersion));
 	}
 
 	@PutMapping("/admin/music/home")

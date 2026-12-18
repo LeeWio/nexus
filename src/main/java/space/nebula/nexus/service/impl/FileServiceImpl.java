@@ -71,7 +71,7 @@ public class FileServiceImpl implements IFileService {
 	private IFileService self;
 
 	@Override
-	public ApiResponse<FileResponse> uploadFile(MultipartFile file) {
+	public ApiResponse<FileResponse> uploadFile(MultipartFile file, boolean musicImport) {
 		Assert.isFalse(file.isEmpty(),
 				() -> new BusinessException(BusinessCode.BAD_REQUEST, "Cannot process empty file payload"));
 
@@ -92,22 +92,26 @@ public class FileServiceImpl implements IFileService {
 		// Since lock is acquired outside transaction, transaction is guaranteed to
 		// commit before next thread enters.
 		synchronized (fileHash.intern()) {
-			return self.doUploadFile(file, fileHash);
+			return self.doUploadFile(file, fileHash, musicImport);
 		}
 	}
 
 	@Override
 	@Transactional
 	@LogOperation(value = "Upload File", logArgs = false)
-	public ApiResponse<FileResponse> doUploadFile(MultipartFile file, String fileHash) {
+	public ApiResponse<FileResponse> doUploadFile(MultipartFile file, String fileHash, boolean musicImport) {
 		List<String> newlyStoredFiles = new ArrayList<>();
 		try {
 			// 1. Content-based Deduplication (SHA-256) - Streaming approach
 			var existingFile = fileRepository.findFirstByFileHash(fileHash);
 			if (existingFile.isPresent()) {
 				FileMetadata metadata = existingFile.get();
-				metadata.setReferenceCount(metadata.getReferenceCount() + 1);
-				fileRepository.save(metadata);
+				// Import retries reuse the same audio or artwork. Actual uses are tracked by
+				// AssetUsageService.
+				if (!musicImport || !isMusicAsset(metadata)) {
+					metadata.setReferenceCount(metadata.getReferenceCount() + 1);
+					fileRepository.save(metadata);
+				}
 				log.info("File deduplicated: existing asset reused (ID: {})", metadata.getId());
 				return ApiResponse.success("File reused via deduplication", fileMapper.toResponse(metadata));
 			}
@@ -286,6 +290,12 @@ public class FileServiceImpl implements IFileService {
 		return ApiResponse.success(assetUsageService.getUsage(findActiveAsset(fileName)));
 	}
 
+	private static boolean isMusicAsset(FileMetadata file) {
+		String type = file.getFileType();
+		return type != null
+				&& (type.startsWith("audio/") || List.of("image/jpeg", "image/png", "image/webp").contains(type));
+	}
+
 	private FileMetadata findActiveAsset(String fileName) {
 		var sanitizedName = StringUtils.cleanPath(fileName);
 		Assert.isFalse(sanitizedName.contains(".."),
@@ -303,8 +313,11 @@ public class FileServiceImpl implements IFileService {
 		Assert.isFalse(assetUsageService.isInUse(metadata),
 				() -> new BusinessException(BusinessCode.BAD_REQUEST, "File is in use and cannot be deleted"));
 
-		// 1. Decrement reference count
-		metadata.setReferenceCount(metadata.getReferenceCount() - 1);
+		// Older imports counted retries as references. For initialized tracks the usage
+		// check above
+		// already accounts for article bodies, soundtracks, revisions, drafts and
+		// homepage selections.
+		metadata.setReferenceCount(metadata.getMusicDetails() == null ? metadata.getReferenceCount() - 1 : 0);
 
 		if (metadata.getReferenceCount() > 0) {
 			fileRepository.save(metadata);
@@ -363,7 +376,12 @@ public class FileServiceImpl implements IFileService {
 
 	private String extractFileExtension(String filename) {
 		int dotIndex = filename.lastIndexOf('.');
-		return (dotIndex > 0) ? filename.substring(dotIndex) : "";
+		if (dotIndex <= 0)
+			return "";
+		String extension = filename.substring(dotIndex);
+		if (!extension.matches("[.][A-Za-z0-9]{1,16}"))
+			throw new BusinessException(BusinessCode.BAD_REQUEST, "Invalid file extension");
+		return extension;
 	}
 
 	private String fileStem(String filename) {
