@@ -376,7 +376,12 @@ public class FileServiceImpl implements IFileService {
 
 	private String extractFileExtension(String filename) {
 		int dotIndex = filename.lastIndexOf('.');
-		return (dotIndex > 0) ? filename.substring(dotIndex) : "";
+		if (dotIndex <= 0)
+			return "";
+		String extension = filename.substring(dotIndex);
+		if (!extension.matches("[.][A-Za-z0-9]{1,16}"))
+			throw new BusinessException(BusinessCode.BAD_REQUEST, "Invalid file extension");
+		return extension;
 	}
 
 	private String fileStem(String filename) {

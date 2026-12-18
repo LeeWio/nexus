@@ -307,4 +307,13 @@ class FileServiceImplTest {
 		verify(fileRepository).delete(asset);
 		verify(storageProvider).delete("song.mp3");
 	}
+
+	@Test
+	void rejectsPathSeparatorsInUploadExtension() {
+		var upload = new MockMultipartFile("file", "track.mp3/subfile", "audio/mpeg", "audio".getBytes());
+		var error = assertThrows(space.nebula.nexus.common.exception.BusinessException.class,
+				() -> fileService.uploadFile(upload, true));
+		assertEquals("Invalid file extension", error.getMessage());
+		verifyNoInteractions(storageProvider);
+	}
 }
