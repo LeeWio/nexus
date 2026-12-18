@@ -217,7 +217,8 @@ public class PostServiceImpl implements IPostService {
 		}
 
 		postMapper.updateEntity(existingPost, request);
-		existingPost.setMusic(music);
+		if (request.music() != null)
+			existingPost.setMusic(music);
 		TranslationSync.post(existingPost, request.translations());
 
 		// Only administrators may change workflow or featured state through the

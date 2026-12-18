@@ -49,7 +49,7 @@ public class PostValidator {
 			Assert.isTrue(categoryRepository.existsById(request.categoryId()),
 					() -> new BusinessException(BusinessCode.BAD_REQUEST, "Selected category does not exist"));
 		}
-		var music = request.music();
+		var music = request.music() == null ? null : request.music().value();
 		if (music == null)
 			return null;
 		var ids = music.tracks().stream().map(ArticleMusic.Track::fileId).distinct().toList();

@@ -10,9 +10,13 @@ import space.nebula.nexus.payload.response.StorageIntegrityResponse;
 import space.nebula.nexus.payload.response.StorageInventoryResponse;
 
 public interface IFileService {
-	ApiResponse<FileResponse> uploadFile(MultipartFile file);
+	default ApiResponse<FileResponse> uploadFile(MultipartFile file) {
+		return uploadFile(file, false);
+	}
 
-	ApiResponse<FileResponse> doUploadFile(MultipartFile file, String fileHash);
+	ApiResponse<FileResponse> uploadFile(MultipartFile file, boolean musicImport);
+
+	ApiResponse<FileResponse> doUploadFile(MultipartFile file, String fileHash, boolean musicImport);
 
 	ApiResponse<AssetUsageResponse> getFileUsage(String fileName);
 

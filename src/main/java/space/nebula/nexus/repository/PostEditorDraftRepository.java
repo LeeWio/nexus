@@ -17,11 +17,16 @@ public interface PostEditorDraftRepository extends JpaRepository<PostEditorDraft
 	Optional<PostEditorDraft> findForUpdate(Long userId, String identifier);
 
 	@Query("""
-			select d.id from PostEditorDraft d
+			select d.id as id, d.identifier as identifier from PostEditorDraft d
 			where locate(:name, cast(d.content as String)) > 0 or locate(:name, cast(d.postData as String)) > 0
 			or (:thumbnail is not null and (locate(:thumbnail, cast(d.content as String)) > 0
 				or locate(:thumbnail, cast(d.postData as String)) > 0))
 			order by d.id
 			""")
-	java.util.List<Long> findAssetReferences(String name, String thumbnail, Limit limit);
+	java.util.List<DraftReference> findAssetReferences(String name, String thumbnail, Limit limit);
+
+	interface DraftReference {
+		Long getId();
+		String getIdentifier();
+	}
 }

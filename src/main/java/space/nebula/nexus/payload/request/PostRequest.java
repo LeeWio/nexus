@@ -51,7 +51,7 @@ public record PostRequest(
 
 		@Valid EntryContext entryContext,
 
-		@Valid ArticleMusic music) {
+		@Schema(implementation = ArticleMusic.class, description = "Omit to keep the soundtrack or send null to clear it") @Valid @tools.jackson.databind.annotation.JsonDeserialize(using = MusicChange.Reader.class) MusicChange music) {
 	public PostRequest {
 		if (isFeatured == null)
 			isFeatured = false;

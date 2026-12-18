@@ -21,11 +21,12 @@ import java.util.stream.Collectors;
 public class MusicService {
 	private final FileRepository files;
 
-	public record Entry(Track track, String fileName, Long coverId, String lyrics) {
+	public record Entry(Track track, String fileName, Long coverId, String lyrics, Long version, boolean coverPending) {
 		static Entry of(FileMetadata file) {
 			return new Entry(Track.from(file), file.getFileName(),
 					file.getMusicCover() == null ? null : file.getMusicCover().getId(),
-					file.getMusicDetails() == null ? null : file.getMusicDetails().lyrics());
+					file.getMusicDetails() == null ? null : file.getMusicDetails().lyrics(), file.getVersion(),
+					file.getMusicDetails() != null && Boolean.TRUE.equals(file.getMusicDetails().coverPending()));
 		}
 	}
 
@@ -45,11 +46,20 @@ public class MusicService {
 	}
 
 	@Transactional
-	public Entry save(long id, MusicDetails details, boolean initializeOnly) {
+	public Entry save(long id, MusicDetails details, boolean initializeOnly, Long expectedVersion) {
 		var file = files.findById(id).filter(MusicService::audio)
 				.orElseThrow(() -> new BusinessException("Select an uploaded audio file"));
-		if (initializeOnly && file.getMusicDetails() != null)
-			return Entry.of(file);
+		if (expectedVersion != null && !expectedVersion.equals(file.getVersion()))
+			throw new BusinessException(409, "Track changed, refresh the music library");
+		var current = file.getMusicDetails();
+		if (initializeOnly && current != null) {
+			if (!Boolean.TRUE.equals(current.coverPending()) || file.getMusicCover() != null
+					|| details.coverId() == null)
+				return Entry.of(file);
+			// Only complete an interrupted import. Never overwrite manually edited fields.
+			details = new MusicDetails(current.title(), current.artist(), current.album(), current.duration(),
+					current.peaks(), details.coverId(), current.lyrics(), false);
+		}
 		var cover = details.coverId() == null
 				? null
 				: files.findById(details.coverId())
@@ -57,7 +67,10 @@ public class MusicService {
 								&& List.of("image/jpeg", "image/png", "image/webp").contains(f.getFileType()))
 						.orElseThrow(() -> new BusinessException("Select an uploaded cover image"));
 		file.setMusicCover(cover);
-		file.setMusicDetails(details);
+		file.setMusicDetails(new MusicDetails(details.title(), details.artist(), details.album(), details.duration(),
+				details.peaks(), details.coverId(), details.lyrics(),
+				initializeOnly && cover == null && Boolean.TRUE.equals(details.coverPending())));
+		files.flush();
 		return Entry.of(file);
 	}
 

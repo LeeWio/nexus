@@ -283,4 +283,28 @@ class FileServiceImplTest {
 				new StorageIntegrityResponse.MissingObject(2L, "thumbnail")), response.data().missingObjects());
 		verify(fileRepository).findByIsDeletedFalse(PageRequest.of(0, 100, Sort.by("id").ascending()));
 	}
+
+	@Test
+	void musicRetriesReuseFilesAndOneDeleteRemovesAnUnusedLegacyTrack() throws IOException {
+		var file = new MockMultipartFile("file", "song.mp3", "audio/mpeg", "audio".getBytes());
+		var asset = new FileMetadata();
+		asset.setFileName("song.mp3");
+		asset.setFileType("audio/mpeg");
+		asset.setMusicDetails(
+				new space.nebula.nexus.payload.MusicDetails("Song", null, null, null, null, null, null, false));
+		when(fileRepository.findFirstByFileHash(anyString())).thenReturn(Optional.of(asset));
+		fileService.uploadFile(file, true);
+		fileService.uploadFile(file, true);
+		assertEquals(1, asset.getReferenceCount());
+		verify(storageProvider, never()).store(any(), any());
+		asset.setReferenceCount(3);
+		when(fileRepository.findByFileName("song.mp3")).thenReturn(Optional.of(asset));
+		when(assetUsageService.isInUse(asset)).thenReturn(true, false);
+		assertThrows(space.nebula.nexus.common.exception.BusinessException.class,
+				() -> fileService.deleteFile("song.mp3"));
+		assertEquals(3, asset.getReferenceCount());
+		fileService.deleteFile("song.mp3");
+		verify(fileRepository).delete(asset);
+		verify(storageProvider).delete("song.mp3");
+	}
 }
