@@ -12,7 +12,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import space.nebula.nexus.common.storage.StorageProvider;
 import space.nebula.nexus.entity.FriendLink;
 import space.nebula.nexus.entity.Post;
-import space.nebula.nexus.entity.PostRevision;
+import space.nebula.nexus.entity.PostEditorDraft;
 import space.nebula.nexus.entity.PostSeries;
 import space.nebula.nexus.entity.User;
 import space.nebula.nexus.enums.PostStatus;
@@ -41,7 +41,7 @@ class FileRepositoryDataJpaTest {
 	private PostRepository posts;
 
 	@Autowired
-	private PostRevisionRepository revisions;
+	private PostEditorDraftRepository drafts;
 
 	@Autowired
 	private PostSeriesRepository series;
@@ -161,7 +161,7 @@ class FileRepositoryDataJpaTest {
 	}
 
 	@Test
-	void protectsAssetsOnlyPresentInArticleHistory() {
+	void cleanupSkipsRetainedAssetsAndCurrentDraftThumbnails() {
 		var cover = save("old-cover.png", "Old cover", false);
 		var inline = save("old-inline.png", "Old inline image", false);
 		inline.setThumbnailUrl("/files/old-preview.webp?size=320");
@@ -172,44 +172,26 @@ class FileRepositoryDataJpaTest {
 				cover.getId(), inline.getId(), unused.getId());
 
 		var author = new User();
-		author.setUsername("revision-asset-writer");
-		author.setEmail("revision-asset@example.test");
+		author.setUsername("draft-asset-writer");
+		author.setEmail("draft-asset@example.test");
 		author.setPassword("test");
 		author.setCreatedAt(now);
 		users.save(author);
 
-		var post = new Post();
-		post.setAuthor(author);
-		post.setTitle("Updated article");
-		post.setSlug("updated-article");
-		post.setContent("Current content");
-		post.setContentType(PostContentType.MDX);
-		post.setStatus(PostStatus.PUBLISHED);
-		post.setCreatedAt(now);
-		posts.saveAndFlush(post);
-
-		var legacy = new PostRevision();
-		legacy.setPost(post);
-		legacy.setVersionNumber(1);
-		legacy.setTitle("Original article");
-		legacy.setContentType(PostContentType.MDX);
-		legacy.setContent("![Image](/files/old-preview.webp)");
-		revisions.save(legacy);
-
-		var withCover = new PostRevision();
-		withCover.setPost(post);
-		withCover.setVersionNumber(2);
-		withCover.setTitle("Article with cover");
-		withCover.setContentType(PostContentType.MDX);
-		withCover.setContent("Content without media");
-		withCover.setSnapshotJson("{\"coverImage\":\"/files/old-cover.png\"}");
-		revisions.saveAndFlush(withCover);
-
-		assertEquals(java.util.List.of(new AssetUsageResponse.Location(AssetUsageResponse.Kind.ARTICLE_REVISION,
-				withCover.getId(), "Article with cover · v2")), usage.getUsage(cover).locations());
-		assertEquals(java.util.List.of(new AssetUsageResponse.Location(AssetUsageResponse.Kind.ARTICLE_REVISION,
-				legacy.getId(), "Original article · v1")), usage.getUsage(inline).locations());
-		assertTrue(usage.isInUse(cover));
+		cover.setRetainOnCleanup(true);
+		repository.saveAndFlush(cover);
+		var draft = new PostEditorDraft();
+		draft.setUserId(author.getId());
+		draft.setIdentifier("new");
+		draft.setRevision("draft-token");
+		draft.setSavedAt(now);
+		draft.setPostData(java.util.Map.of());
+		draft.setContent(java.util.Map.of("src", "/files/old-preview.webp"));
+		drafts.saveAndFlush(draft);
+		assertTrue(usage.getUsage(cover).locations().isEmpty());
+		assertFalse(usage.isInUse(cover));
+		assertEquals(java.util.List.of(new AssetUsageResponse.Location(AssetUsageResponse.Kind.EDITOR_DRAFT,
+				draft.getId(), "#" + draft.getId())), usage.getUsage(inline).locations());
 		assertTrue(usage.isInUse(inline));
 		assertFalse(usage.isInUse(unused));
 

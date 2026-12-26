@@ -74,6 +74,9 @@ public class FileMetadata extends BaseEntity {
 	@Column(name = "music_position")
 	private Integer musicPosition;
 
+	@Column(name = "retain_on_cleanup", nullable = false)
+	private boolean retainOnCleanup;
+
 	@Column(name = "reference_count", nullable = false)
 	private Integer referenceCount = 1;
 
