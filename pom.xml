@@ -5,7 +5,7 @@
 	<parent>
 		<groupId>org.springframework.boot</groupId>
 		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>4.1.0</version>
+		<version>4.1.4</version>
 		<relativePath/> <!-- lookup parent from repository -->
 	</parent>
 	<groupId>space.nebula</groupId>
@@ -27,29 +27,14 @@
 		<url/>
 	</scm>
 	<properties>
+		<!-- Keep the Bouncy Castle security override independent of the Boot BOM. -->
 		<bouncycastle.version>1.86</bouncycastle.version>
 		<java.version>21</java.version>
 		<mockito.version>5.20.0</mockito.version>
-		<!-- Security overrides for vulnerabilities reported by Trivy. -->
-		<netty.version>4.2.17.Final</netty.version>
-		<spring-framework.version>7.0.9</spring-framework.version>
-		<tomcat.version>11.0.25</tomcat.version>
 		<spotless.ratchetFrom>origin/main</spotless.ratchetFrom>
 	</properties>
 	<dependencyManagement>
 		<dependencies>
-			<dependency>
-				<groupId>io.netty</groupId>
-				<artifactId>netty-bom</artifactId>
-				<version>${netty.version}</version>
-				<type>pom</type>
-				<scope>import</scope>
-			</dependency>
-			<dependency>
-				<groupId>org.apache.tomcat.embed</groupId>
-				<artifactId>tomcat-embed-core</artifactId>
-				<version>${tomcat.version}</version>
-			</dependency>
 			<dependency>
 				<groupId>org.bouncycastle</groupId>
 				<artifactId>bcprov-jdk18on</artifactId>
