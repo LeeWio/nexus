@@ -315,7 +315,7 @@ public class FileServiceImpl implements IFileService {
 
 		// Older imports counted retries as references. For initialized tracks the usage
 		// check above
-		// already accounts for article bodies, soundtracks, revisions, drafts and
+		// already accounts for article bodies, soundtracks, drafts and
 		// homepage selections.
 		metadata.setReferenceCount(metadata.getMusicDetails() == null ? metadata.getReferenceCount() - 1 : 0);
 

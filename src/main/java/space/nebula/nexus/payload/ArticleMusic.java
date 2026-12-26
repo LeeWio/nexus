@@ -8,7 +8,8 @@ import java.util.List;
 import space.nebula.nexus.entity.FileMetadata;
 
 /**
- * Ordered snapshots keep article revisions independent of future library edits.
+ * Ordered snapshots keep article soundtracks independent of future library
+ * edits.
  */
 public record ArticleMusic(boolean autoplay,
 		@NotEmpty @Size(max = 50) List<@NotNull @Valid Track> tracks) implements Serializable {

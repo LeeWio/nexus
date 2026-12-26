@@ -44,8 +44,7 @@ public class AbandonedAssetsCleanupTask {
 			return;
 		}
 
-		// Batch public and saved content references before querying revisions and
-		// editor drafts.
+		// Batch public and saved content references before querying editor drafts.
 		var usage = assetUsageService.loadSnapshot();
 
 		long purgedCount = 0;
@@ -54,7 +53,7 @@ public class AbandonedAssetsCleanupTask {
 		for (FileMetadata file : potentialOrphans) {
 			String fileName = file.getFileName();
 
-			if (file.getMusicDetails() == null && !usage.isInUse(file) && !assetUsageService.isInArticleHistory(file)
+			if (!file.isRetainOnCleanup() && file.getMusicDetails() == null && !usage.isInUse(file)
 					&& !assetUsageService.isInEditorDraft(file)) {
 				try {
 					// Delete metadata in the transaction first. Physical objects are removed only

@@ -200,8 +200,8 @@ public class PostControllerIntegrationTest {
 
 	@Test
 	@WithMockUser(username = "admin", roles = {"ADMIN"})
-	public void testRevisionTimelineDetailRestoreAndStaleWriteProtection() throws Exception {
-		PostRequest initialRequest = new PostRequest("Revision source", "revision-source", null, null,
+	public void retiredHistoryEndpointsAreUnavailableAndStaleClientsCannotOverwrite() throws Exception {
+		PostRequest initialRequest = new PostRequest("Current article", "current-article", null, null,
 				"Original summary", "Original content", null, PostStatus.DRAFT, false, categoryId, null, null, null,
 				null);
 		String created = mockMvc
@@ -210,32 +210,18 @@ public class PostControllerIntegrationTest {
 				.andReturn().getResponse().getContentAsString();
 		Long postId = objectMapper.readTree(created).get("data").get("id").asLong();
 
-		String firstTimeline = mockMvc.perform(get("/api/v1/admin/posts/" + postId + "/revisions/summary"))
-				.andExpect(status().isOk()).andExpect(jsonPath("$.data[0].versionNumber").value(1)).andReturn()
-				.getResponse().getContentAsString();
-		Long firstRevisionId = objectMapper.readTree(firstTimeline).get("data").get(0).get("id").asLong();
-
-		PostRequest updatedRequest = new PostRequest("Revision source updated", "revision-source", null, null,
+		PostRequest updatedRequest = new PostRequest("Current article updated", "current-article", null, null,
 				"Updated summary", "Updated content", null, PostStatus.DRAFT, false, categoryId, null, null, null,
 				null);
-		mockMvc.perform(put("/api/v1/admin/posts/" + postId).with(csrf()).header("If-Match", "\"revision-1\"")
-				.contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(updatedRequest)))
-				.andExpect(status().isOk());
-
-		mockMvc.perform(put("/api/v1/admin/posts/" + postId).with(csrf()).header("If-Match", "revision-1")
-				.contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(updatedRequest)))
-				.andExpect(status().isConflict());
-
-		mockMvc.perform(get("/api/v1/admin/posts/" + postId + "/revisions/" + firstRevisionId))
-				.andExpect(status().isOk()).andExpect(jsonPath("$.data.snapshot.content").value("Original content"));
-
-		mockMvc.perform(post("/api/v1/admin/posts/" + postId + "/revisions/" + firstRevisionId + "/revert").with(csrf())
-				.header("If-Match", "revision-2")).andExpect(status().isOk())
+		String url = "/api/v1/admin/posts/" + postId;
+		for (String suffix : new String[]{"", "/summary", "/1", "/compare?baseId=1&targetId=2"}) {
+			mockMvc.perform(get(url + "/revisions" + suffix)).andExpect(status().isNotFound());
+		}
+		mockMvc.perform(post(url + "/revisions/1/revert").with(csrf())).andExpect(status().isNotFound());
+		mockMvc.perform(put(url).with(csrf()).header("If-Match", "revision-1").contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(updatedRequest))).andExpect(status().isPreconditionFailed());
+		mockMvc.perform(get(url)).andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.content").value("Original content"));
-
-		mockMvc.perform(get("/api/v1/admin/posts/" + postId + "/revisions/summary")).andExpect(status().isOk())
-				.andExpect(jsonPath("$.data.length()").value(3))
-				.andExpect(jsonPath("$.data[0].revisionKind").value("RESTORED"));
 	}
 
 	@Test

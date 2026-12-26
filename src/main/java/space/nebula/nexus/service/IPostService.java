@@ -20,18 +20,11 @@ public interface IPostService {
 
 	ApiResponse<PostResponse> createPost(PostRequest request, String editorDraftRevision);
 
-	ApiResponse<PostResponse> updateEntryContext(Long id, EntryContext context, Integer expectedRevisionNumber);
+	ApiResponse<PostResponse> updateEntryContext(Long id, EntryContext context);
 
 	ApiResponse<PostResponse> updatePost(Long id, PostRequest request);
 
-	/**
-	 * Updates a post and rejects the write when the client is editing a stale
-	 * revision. A {@code null} expected revision keeps legacy clients compatible.
-	 */
-	ApiResponse<PostResponse> updatePost(Long id, PostRequest request, Integer expectedRevisionNumber);
-
-	ApiResponse<PostResponse> updatePost(Long id, PostRequest request, Integer expectedRevisionNumber,
-			String editorDraftRevision);
+	ApiResponse<PostResponse> updatePost(Long id, PostRequest request, String editorDraftRevision);
 
 	ApiResponse<Void> deletePost(Long id);
 

@@ -25,7 +25,7 @@ import java.util.Set;
 @Repository
 public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificationExecutor<Post> {
 
-	/** Locks a post row while allocating dependent sequence-like values. */
+	/** Serializes concurrent changes to a post. */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("SELECT p FROM Post p WHERE p.id = :id")
 	Optional<Post> findByIdForUpdate(Long id);

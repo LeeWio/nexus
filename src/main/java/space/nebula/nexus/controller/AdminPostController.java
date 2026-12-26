@@ -13,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import space.nebula.nexus.common.ApiResponse;
+import space.nebula.nexus.common.exception.BusinessException;
 import space.nebula.nexus.enums.PostStatus;
 import space.nebula.nexus.enums.PostReportStatus;
 import space.nebula.nexus.payload.request.BatchDeleteRequest;
@@ -21,24 +22,17 @@ import space.nebula.nexus.payload.request.PostReportResolutionRequest;
 import space.nebula.nexus.payload.request.PostRequest;
 import space.nebula.nexus.payload.request.PostScheduleRequest;
 import space.nebula.nexus.payload.response.PageResult;
-import space.nebula.nexus.payload.response.PostDiffResponse;
 import space.nebula.nexus.payload.response.PostMetadataRebuildResponse;
 import space.nebula.nexus.payload.response.PostResponse;
-import space.nebula.nexus.payload.response.PostRevisionResponse;
-import space.nebula.nexus.payload.response.PostRevisionDetailResponse;
-import space.nebula.nexus.payload.response.PostRevisionSummaryResponse;
 import space.nebula.nexus.payload.response.PostReportResponse;
-import space.nebula.nexus.service.IPostRevisionService;
 import space.nebula.nexus.service.IPostReportService;
 import space.nebula.nexus.service.IPostPublicationService;
 import space.nebula.nexus.service.IPublicPostQueryService;
 import space.nebula.nexus.service.IPostService;
 
-import java.util.List;
-
 /**
  * Controller for administrative blog post management. Handles CRUD operations,
- * database-backed drafts, and content revisions.
+ * database-backed drafts and publication.
  */
 @Tag(name = "Admin Post Management", description = "Endpoints for authors to manage blog posts")
 @RestController
@@ -49,7 +43,6 @@ public class AdminPostController {
 	private final IPostService postService;
 	private final IPostPublicationService publicationService;
 	private final IPublicPostQueryService publicPostQueryService;
-	private final IPostRevisionService postRevisionService;
 	private final IPostReportService postReportService;
 	private final space.nebula.nexus.service.IStaticGenerationService staticGenerationService;
 
@@ -106,16 +99,17 @@ public class AdminPostController {
 
 	@PutMapping("/{id}")
 	@PreAuthorize("hasPermission(#id, 'Post', 'EDIT')")
-	@Operation(summary = "Update an existing post", description = "Saves changes to an existing post and creates a new revision.")
+	@Operation(summary = "Update an existing post", description = "Saves changes to an existing post.")
 	@ApiResponses({
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Post updated"),
 			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Post not found")})
 	public ApiResponse<PostResponse> updatePost(
 			@Parameter(description = "ID of the post to update") @PathVariable Long id,
-			@Parameter(description = "Optional current revision version. Accepts 3 or \"revision-3\" and rejects stale writes with HTTP 409.") @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
+			@RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
 			@RequestHeader(value = "X-Editor-Draft-Revision", required = false) String editorDraftRevision,
 			@Valid @RequestBody PostRequest request) {
-		return postService.updatePost(id, request, parseExpectedRevision(ifMatch), editorDraftRevision);
+		checkWriteCondition(ifMatch);
+		return postService.updatePost(id, request, editorDraftRevision);
 	}
 
 	@PatchMapping("/{id}/entry-context")
@@ -124,12 +118,13 @@ public class AdminPostController {
 	public ApiResponse<PostResponse> updateEntryContext(@PathVariable Long id,
 			@RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
 			@Valid @RequestBody EntryContext context) {
-		return postService.updateEntryContext(id, context, parseExpectedRevision(ifMatch));
+		checkWriteCondition(ifMatch);
+		return postService.updateEntryContext(id, context);
 	}
 
 	@DeleteMapping("/{id}")
 	@PreAuthorize("hasPermission(#id, 'Post', 'DELETE')")
-	@Operation(summary = "Delete a post", description = "Permanently removes a post and all its revisions.")
+	@Operation(summary = "Delete a post", description = "Deletes the selected post.")
 	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Post deleted")
 	public ApiResponse<Void> deletePost(@Parameter(description = "ID of the post to delete") @PathVariable Long id) {
 		return postService.deletePost(id);
@@ -216,52 +211,6 @@ public class AdminPostController {
 		return postService.rebuildPostContentMetadata(batchSize, dryRun);
 	}
 
-	@GetMapping("/{id}/revisions")
-	@PreAuthorize("hasPermission(#id, 'Post', 'READ') or hasAnyRole('ADMIN', 'EDITOR')")
-	@Operation(summary = "List revisions", description = "Returns the history of all saved versions for a specific post.")
-	public ApiResponse<List<PostRevisionResponse>> retrieveRevisions(
-			@Parameter(description = "ID of the post") @PathVariable Long id) {
-		return postRevisionService.getPostRevisions(id);
-	}
-
-	@GetMapping("/{id}/revisions/summary")
-	@PreAuthorize("hasPermission(#id, 'Post', 'READ') or hasAnyRole('ADMIN', 'EDITOR')")
-	@Operation(summary = "List revision metadata", description = "Returns a lightweight revision timeline without loading historical article bodies.")
-	public ApiResponse<List<PostRevisionSummaryResponse>> retrieveRevisionSummaries(
-			@Parameter(description = "ID of the post") @PathVariable Long id) {
-		return postRevisionService.getPostRevisionSummaries(id);
-	}
-
-	@GetMapping("/{id}/revisions/{revisionId}")
-	@PreAuthorize("hasPermission(#id, 'Post', 'READ') or hasAnyRole('ADMIN', 'EDITOR')")
-	@Operation(summary = "Get revision detail", description = "Returns one immutable revision snapshot including its article content.")
-	public ApiResponse<PostRevisionDetailResponse> retrieveRevision(
-			@Parameter(description = "ID of the post") @PathVariable Long id,
-			@Parameter(description = "ID of the revision") @PathVariable Long revisionId) {
-		return postRevisionService.getPostRevision(id, revisionId);
-	}
-
-	@PostMapping("/{id}/revisions/{revisionId}/revert")
-	@PreAuthorize("hasPermission(#id, 'Post', 'EDIT')")
-	@Operation(summary = "Revert to revision", description = "Restores the post's editable content and metadata from a previous revision without changing its current workflow state.")
-	@ApiResponses({
-			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Reversion successful"),
-			@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "Post or Revision not found")})
-	public ApiResponse<PostResponse> revertToRevision(@Parameter(description = "ID of the post") @PathVariable Long id,
-			@Parameter(description = "ID of the specific revision") @PathVariable Long revisionId,
-			@Parameter(description = "Optional current revision version. Rejects stale restores with HTTP 409.") @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch) {
-		return postRevisionService.revertToRevision(id, revisionId, parseExpectedRevision(ifMatch));
-	}
-
-	@GetMapping("/{id}/revisions/compare")
-	@PreAuthorize("hasPermission(#id, 'Post', 'READ') or hasAnyRole('ADMIN', 'EDITOR')")
-	@Operation(summary = "Compare revisions", description = "Compare two historical revisions of a post to see field-level differences.")
-	public ApiResponse<PostDiffResponse> compareRevisions(@Parameter(description = "Post ID") @PathVariable Long id,
-			@Parameter(description = "Base revision ID") @RequestParam Long baseId,
-			@Parameter(description = "Target revision ID") @RequestParam Long targetId) {
-		return postRevisionService.compareRevisions(id, baseId, targetId);
-	}
-
 	@PostMapping("/regenerate-static")
 	@PreAuthorize("hasRole('ADMIN')")
 	@Operation(summary = "Regenerate all static HTML", description = "Trigger a background task to rebuild static HTML files for all published posts.")
@@ -270,28 +219,11 @@ public class AdminPostController {
 		return ApiResponse.success("Static HTML regeneration task initiated", null);
 	}
 
-	private Integer parseExpectedRevision(String ifMatch) {
-		if (ifMatch == null || ifMatch.isBlank() || "*".equals(ifMatch.trim())) {
-			return null;
-		}
-		String value = ifMatch.trim();
-		if (value.startsWith("W/")) {
-			value = value.substring(2);
-		}
-		value = value.replace("\"", "");
-		if (value.startsWith("revision-")) {
-			value = value.substring("revision-".length());
-		}
-		try {
-			int revisionNumber = Integer.parseInt(value);
-			if (revisionNumber < 0) {
-				throw new NumberFormatException("negative revision");
-			}
-			return revisionNumber;
-		} catch (NumberFormatException exception) {
-			throw new space.nebula.nexus.common.exception.BusinessException(
-					space.nebula.nexus.common.constant.BusinessCode.BAD_REQUEST,
-					"If-Match must contain a non-negative revision number");
+	// Never silently turn an obsolete conditional save into an unconditional write.
+	private static void checkWriteCondition(String ifMatch) {
+		if (ifMatch != null && !"*".equals(ifMatch.trim())) {
+			throw new BusinessException(412,
+					"This save condition is no longer supported. Reload the article before saving.");
 		}
 	}
 }

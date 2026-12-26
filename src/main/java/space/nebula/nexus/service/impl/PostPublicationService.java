@@ -19,7 +19,6 @@ import space.nebula.nexus.common.exception.BusinessException;
 import space.nebula.nexus.common.exception.ResourceNotFoundException;
 import space.nebula.nexus.entity.Post;
 import space.nebula.nexus.entity.User;
-import space.nebula.nexus.enums.PostRevisionKind;
 import space.nebula.nexus.enums.PostStatus;
 import space.nebula.nexus.payload.request.PostArchiveRequest;
 import space.nebula.nexus.payload.request.PostScheduleRequest;
@@ -27,7 +26,6 @@ import space.nebula.nexus.repository.PostRepository;
 import space.nebula.nexus.repository.UserRepository;
 import space.nebula.nexus.security.util.SecurityUtil;
 import space.nebula.nexus.service.IPostPublicationService;
-import space.nebula.nexus.service.IPostRevisionService;
 
 import java.time.LocalDateTime;
 import java.util.Comparator;
@@ -41,7 +39,6 @@ public class PostPublicationService implements IPostPublicationService {
 	private final PostRepository postRepository;
 	private final UserRepository userRepository;
 	private final ApplicationEventPublisher eventPublisher;
-	private final IPostRevisionService postRevisionService;
 
 	@Override
 	@Transactional
@@ -188,8 +185,6 @@ public class PostPublicationService implements IPostPublicationService {
 
 		post.restoreToDraft();
 		postRepository.save(post);
-		postRevisionService.saveRevision(post, PostRevisionKind.RESTORED,
-				"Archived post restored for a new editing cycle");
 		eventPublisher.publishEvent(new PostChangedEvent(this, post, PostChangeType.RESTORED_TO_DRAFT));
 		log.info("Archived post '{}' restored to draft", post.getTitle());
 		return ApiResponse.success("Post restored to draft", null);
